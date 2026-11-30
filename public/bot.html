@@ -831,6 +831,19 @@ function renderChTabs(){
 }
 async function loadPositions(){
   try{ const r=await fetch('/api/bot/positions',{headers:H}); if(!r.ok) return; CHP=await r.json(); }catch(_){ return; }
+  // أي سهم أمريكي في محفظة سهم وملوش صفقة عند البوت يظهر برضه (علامة "من المحفظة")
+  try{
+    const rp=await fetch('/api/bot/portfolio',{headers:H});
+    if(rp.ok){
+      const pf=await rp.json(); PF=pf; const have=new Set(CHP.map(p=>p.symbol));
+      listOf((pf.US||{}).queryHoldsList).forEach(h=>{
+        const sym=String(pick(h,['stockCode','symbol'])||'').toUpperCase(); if(!sym||have.has(sym)) return;
+        const q=num(pick(h,['currentAmount','quantity','holdAmount','qty'])), c=num(pick(h,['costPrice','avgPrice','averagePrice'])), l=num(pick(h,['lastPrice','currentPrice','marketPrice']));
+        if(!(q>0)) return; have.add(sym);
+        CHP.push({_id:'pf:'+sym, symbol:sym, qty:q, entry:(c>0?c:(l||0)), tp:null, sl:null, openedAt:new Date().toISOString(), ext:true});
+      });
+    }
+  }catch(_){}
   const has=CHP.length>0;
   $('chEmpty').style.display=has?'none':'block'; $('chBox').style.display=has?'block':'none'; $('chInfo').style.display=has?'flex':'none'; $('chTools').style.display=has?'flex':'none';
   if(!has){ chSym=null; chAll=false; $('chTabs').innerHTML=''; chMode_view(); gridClear(); return; }
@@ -854,20 +867,20 @@ async function loadChart(fit){
   chLines.forEach(l=>cs.removePriceLine(l)); chLines=[];
   const L=(price,color,title,style)=>price&&chLines.push(cs.createPriceLine({price:+price,color,lineWidth:2,lineStyle:style,axisLabelVisible:true,title}));
   lvl={tp:null,sl:null,pos:p};
-  L(p.entry,'#3b82f6','دخول',0); if(!S.trailOn&&p.tp){ L(p.tp,'#22c55e','🎯 هدف ⇕',2); lvl.tp=chLines[chLines.length-1]; } if(p.sl){ L(p.sl,'#ef4444','🛑 وقف ⇕',2); lvl.sl=chLines[chLines.length-1]; } if(S.trailOn&&p.entry) L(p.trailStop||(+p.entry*(1+(S.trailStart||0)/100)),'#f59e0b',p.trailStop?'📈 متحرك':'📈 يبدأ',1);
+  L(p.entry,'#3b82f6',p.ext?'متوسط التكلفة':'دخول',0); if(!S.trailOn&&p.tp){ L(p.tp,'#22c55e','🎯 هدف ⇕',2); lvl.tp=chLines[chLines.length-1]; } if(p.sl){ L(p.sl,'#ef4444','🛑 وقف ⇕',2); lvl.sl=chLines[chLines.length-1]; } if(S.trailOn&&p.entry) L(p.trailStop||(+p.entry*(1+(S.trailStart||0)/100)),'#f59e0b',p.trailStop?'📈 متحرك':'📈 يبدأ',1);
   // علامة الدخول على الشمعة
   const ot=Math.floor(new Date(p.openedAt).getTime()/1000);
   const bar=[...c].reverse().find(x=>x.time<=ot);
-  if(bar) cs.setMarkers([{time:bar.time,position:'belowBar',color:'#3b82f6',shape:'arrowUp',text:'شراء '+p.qty}]); else cs.setMarkers([]);
+  if(bar&&!p.ext) cs.setMarkers([{time:bar.time,position:'belowBar',color:'#3b82f6',shape:'arrowUp',text:'شراء '+p.qty}]); else cs.setMarkers([]);
   if(fit) chart.timeScale().fitContent();
   chLegend(null); chOverlay();
   const last=c[c.length-1].close, pct=(last-p.entry)/p.entry*100, pnl=(last-p.entry)*p.qty;
   const toTp=p.tp?((p.tp-last)/last*100):null;
   $('chInfo').innerHTML=`<span>السهم <b>${p.symbol}</b></span><span>كمية <b>${p.qty}</b></span><span>دخول <b>$${(+p.entry).toFixed(4)}</b></span>
     <span>الحالي <b>$${last.toFixed(4)}</b></span><span style="color:${pnl>=0?'#22c55e':'#ef4444'}">الربح <b>${pnl>=0?'+':''}${pnl.toFixed(2)}$ (${pct.toFixed(2)}%)</b></span>
-    <span style="color:#22c55e">🎯 $${p.tp} ${toTp!=null?`(باقي ${toTp.toFixed(2)}%)`:''}</span><span style="color:#ef4444">🛑 $${p.sl}</span>
-    <span style="color:#94a3b8">من ${new Date(p.openedAt).toLocaleTimeString('ar-SA',{hour:'2-digit',minute:'2-digit',timeZone:'Asia/Riyadh'})}</span>
-    <span style="display:flex;gap:6px;margin-inline-start:auto"><button class="pf-tab" onclick="posAct('${p._id}','be')">🛡️ الوقف على الدخول</button><button class="pf-tab" onclick="posAct('${p._id}','half')">✂️ بيع النص</button><button class="pf-tab" style="color:var(--red);border-color:rgba(255,77,77,.5)" onclick="posAct('${p._id}','sell')">🔴 بيع الآن</button></span>`;
+    ${p.ext?`<span style="color:#f59e0b">📦 من محفظة سهم — مش تحت مراقبة البوت (من غير هدف/وقف أوتوماتيك)</span>`:`<span style="color:#22c55e">🎯 $${p.tp} ${toTp!=null?`(باقي ${toTp.toFixed(2)}%)`:''}</span><span style="color:#ef4444">🛑 $${p.sl}</span>
+    <span style="color:#94a3b8">من ${new Date(p.openedAt).toLocaleTimeString('ar-SA',{hour:'2-digit',minute:'2-digit',timeZone:'Asia/Riyadh'})}</span>`}
+    ${p.ext?'':`<span style="display:flex;gap:6px;margin-inline-start:auto"><button class="pf-tab" onclick="posAct('${p._id}','be')">🛡️ الوقف على الدخول</button><button class="pf-tab" onclick="posAct('${p._id}','half')">✂️ بيع النص</button><button class="pf-tab" style="color:var(--red);border-color:rgba(255,77,77,.5)" onclick="posAct('${p._id}','sell')">🔴 بيع الآن</button></span>`}`;
 }
 loadPositions(); setInterval(loadPositions, 10000);
 // الشموع بتتحدث كل 3 ثواني طول ما صفحة الصفقات مفتوحة وقدامك
@@ -1025,7 +1038,7 @@ async function gridRender(){
     const L=(price,color,title,style)=>price&&g.lines.push(g.cs.createPriceLine({price:+price,color,lineWidth:2,lineStyle:style,axisLabelVisible:true,title}));
     L(p.entry,'#3b82f6','دخول',0); if(p.tp) L(p.tp,'#22c55e','🎯',2); if(p.sl) L(p.sl,'#ef4444','🛑',2);
     const ot=Math.floor(new Date(p.openedAt).getTime()/1000); const bar=[...c].reverse().find(x=>x.time<=ot);
-    g.cs.setMarkers(bar?[{time:bar.time,position:'belowBar',color:'#3b82f6',shape:'arrowUp',text:'شراء '+p.qty}]:[]);
+    g.cs.setMarkers(bar&&!p.ext?[{time:bar.time,position:'belowBar',color:'#3b82f6',shape:'arrowUp',text:'شراء '+p.qty}]:[]);
     if(g.fit){ g.chart.timeScale().fitContent(); g.fit=false; }
     const last=c[c.length-1].close, pct=(last-p.entry)/p.entry*100, pnl=(last-p.entry)*p.qty;
     const el=$('gci-'+p.symbol); if(el) el.innerHTML=`<span dir="ltr" style="color:${pnl>=0?'#22c55e':'#ef4444'};font-family:var(--mono)">$${last.toFixed(4)} · ${pnl>=0?'+':''}${pnl.toFixed(2)}$ (${pct.toFixed(2)}%)</span>`;
