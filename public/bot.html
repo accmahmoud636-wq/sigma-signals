@@ -211,6 +211,15 @@ label.l{font-size:11px;margin-bottom:4px}
 
   <!-- ===== 📈 التداول ===== -->
   <section class="pane on" id="p-trade">
+    <div class="card" id="mvCard" style="margin-bottom:14px">
+      <div class="row-h" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><h2 style="margin:0">🚀 أكتر 5 أسهم أمريكية حركة</h2>
+        <div style="display:flex;gap:4px;margin-inline-start:auto">
+          <button class="pf-tab" data-s="pre" onclick="mvSet('pre')">🌅 قبل السوق</button>
+          <button class="pf-tab" data-s="reg" onclick="mvSet('reg')">📈 في السوق</button>
+          <button class="pf-tab" data-s="post" onclick="mvSet('post')">🌙 بعد السوق</button></div></div>
+      <div id="mvBody" class="hint" style="margin-top:8px">جاري التحميل...</div>
+      <div class="hint" style="margin-top:6px;font-size:11px">من Yahoo — بيرتّب أكتر الأسهم ارتفاعاً من قوايم Yahoo (الرابحين والأنشط وصغار الشركات)، وممكن يفوّته سهم صغير جداً. المصدر مش لحظي 100%.</div>
+    </div>
     <div class="g21">
       <div class="card" id="chCard">
         <div class="ch-head">
@@ -918,6 +927,28 @@ async function loadChart(fit){
     ${p.ext?'':`<span style="display:flex;gap:6px;margin-inline-start:auto"><button class="pf-tab" onclick="posAct('${p._id}','be')">🛡️ الوقف على الدخول</button><button class="pf-tab" onclick="posAct('${p._id}','half')">✂️ بيع النص</button><button class="pf-tab" style="color:var(--red);border-color:rgba(255,77,77,.5)" onclick="posAct('${p._id}','sell')">🔴 بيع الآن</button></span>`}`;
 }
 loadPositions(); setInterval(loadPositions, 10000);
+// ===== 🚀 أكتر الأسهم حركة =====
+let MV_S=null;
+function mvAuto(){ // الجلسة الحالية بتوقيت نيويورك
+  const t=new Date(new Date().toLocaleString('en-US',{timeZone:'America/New_York'})), m=t.getHours()*60+t.getMinutes(), d=t.getDay();
+  if(d>0&&d<6){ if(m>=570&&m<960) return 'reg'; if(m>=960) return 'post'; if(m<570) return 'pre'; }
+  return 'post'; }
+function mvSet(s){ MV_S=s; loadMovers(); }
+async function loadMovers(){
+  if(!MV_S) MV_S=mvAuto();
+  document.querySelectorAll('#mvCard [data-s]').forEach(b=>b.classList.toggle('on',b.dataset.s===MV_S));
+  const el=$('mvBody'); if(!el) return;
+  try{
+    const r=await fetch('/api/bot/movers?s='+MV_S,{headers:H}); const j=await r.json();
+    if(!r.ok) throw new Error(j.error||'فشل');
+    if(!j.top.length){ el.innerHTML='مفيش أسهم متحركة في الجلسة دي دلوقتي (اتفحص '+j.scanned+' سهم).'; return; }
+    const fv=v=>v==null?'—':v>=1e6?(v/1e6).toFixed(1)+'M':v>=1e3?(v/1e3).toFixed(0)+'K':String(v);
+    el.innerHTML='<table style="width:100%"><thead><tr><th>#</th><th>السهم</th><th>السعر</th><th>التغيّر</th><th>حجم التداول</th><th></th></tr></thead><tbody>'+
+      j.top.map((x,i)=>`<tr><td>${i+1}</td><td class="m"><b>${x.symbol}</b><br><small style="color:var(--muted2)">${String(x.name).replace(/</g,'&lt;').slice(0,28)}</small></td><td class="m">$${(+x.price).toFixed(x.price<1?4:2)}</td><td class="m up">+${(+x.pct).toFixed(2)}%</td><td class="m">${fv(x.volume)}</td><td><a class="pf-tab" target="_blank" rel="noopener" href="https://www.tradingview.com/chart/?symbol=${x.symbol}">📊 شارت</a></td></tr>`).join('')+'</tbody></table>'+
+      '<div class="hint" style="font-size:11px;margin-top:4px">آخر تحديث '+new Date(j.at).toLocaleTimeString('ar-EG',{hour:'2-digit',minute:'2-digit'})+'</div>';
+  }catch(e){ el.innerHTML='<span style="color:var(--red)">⚠️ '+String(e.message).replace(/</g,'&lt;')+'</span>'; }
+}
+loadMovers(); setInterval(loadMovers, 60000);
 // الشموع بتتحدث كل 3 ثواني طول ما صفحة الصفقات مفتوحة وقدامك
 let chBusy=false;
 async function chTick(){ if(chBusy||document.hidden||!chSym) return; const pane=$('p-trade'); if(pane&&!pane.classList.contains('on')) return;
