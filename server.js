@@ -1347,6 +1347,17 @@ app.post('/api/bot/sahm-logout', auth, adminOnly, async (req, res) => {
   } catch(e) { res.status(500).json({ error: e.message }); }
 });
 
+// أوامر سهم المعلّقة (بتتعرض كخطوط على الشارت)
+app.get('/api/bot/open-orders', auth, adminOnly, async (req, res) => {
+  try {
+    const since = new Date(Date.now() - 36 * 3600 * 1000);
+    const list = await mongoose.connection.collection('sahmorders').find({ market: 'US', time: { $gte: since } }).sort({ time: -1 }).limit(200).toArray();
+    const dead = /ملغ|مرفوض|رفض|منتهي|فشل|cancel|reject|expire|fail/i;
+    res.json(list.filter((o) => o.price > 0 && o.qty > 0 && o.filled < o.qty && !dead.test(String(o.statusDesc || '') + ' ' + String(o.status || '')))
+      .map((o) => ({ id: o.id, symbol: o.symbol, side: o.side, qty: o.qty, filled: o.filled, price: o.price, status: o.statusDesc || o.status, time: o.time })));
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
 app.get('/api/bot/trades', auth, adminOnly, async (req, res) => {
   try {
     const list = await Signal.find({ 'tradeResult.broker': 'sahm' })
