@@ -436,6 +436,7 @@ async function sellNow(symbol, qty, price) {
     await confirmOrder();
   }
   if (!(await verifySent(symbol))) throw new Error('ضغطت إرسال البيع بس مفيش طلب وصل لسهم');
+  { const rej = orderRejection(lastOrderReply); if (rej) throw new Error('سهم رفضت أمر البيع: ' + rej); }
   log(`⚡ بيع محدد ${qty} ${symbol} @ ${round(price * 0.99)} — اتبعت بعد ${((Date.now() - t0) / 1000).toFixed(1)} ث`);
   pushShot(`بعد بيع ${qty} ${symbol}`).catch(() => {});
   setSide(panel, 'شراء').catch(() => {}); // نرجّع التذكرة جاهزة للشراء
@@ -511,6 +512,7 @@ async function checkPending(col) {
 let monitorPausedLogged = false;
 const closingNow = new Set();
 let monitorWarned = false;
+const suspectPx = new Map();
 async function monitorPositions() {
   const col = mongoose.connection.collection('botpositions');
   await checkPending(col).catch((e) => log('checkPending: ' + e.message, 'warn'));
@@ -551,7 +553,17 @@ async function monitorPositions() {
     } else if (px != null && p.tp && px >= p.tp) reason = '🎯 الهدف +' + (C.tpPct || 5) + '%';
     else if (px != null && p.sl && px <= p.sl) reason = '🛑 الوقف';
     // البيع على الهدف أو الوقف بس — تنبيه "الهدف الأول" بتاع المؤشر مش بيبيع (عشان نوصل لـ 5%)
-    if (px != null) await col.updateOne({ _id: p._id }, { $set: { lastPrice: px, lastAt: new Date() } });
+    // حماية من سعر غلط لحظي: قفزة أكتر من 10% عن آخر سعر مش بتنفّذ بيع إلا لو اتكررت في قراءة تانية
+    let badTick = false;
+    if (reason && !p.action && px != null && Number(p.lastPrice) > 0 && Math.abs(px / Number(p.lastPrice) - 1) > 0.10) {
+      const k = String(p._id), s0 = suspectPx.get(k);
+      if (!s0 || Math.abs(px / s0.px - 1) > 0.03 || Date.now() - s0.t > 30000) {
+        suspectPx.set(k, { px, t: Date.now() });
+        log(`⚠️ ${p.symbol}: سعر مشبوه ${px} (آخر سعر ${p.lastPrice}) — تجاهلته ومستني قراءة تانية قبل أي بيع`, 'warn');
+        reason = null; badTick = true;
+      } else suspectPx.delete(k);
+    }
+    if (px != null && !badTick) await col.updateOne({ _id: p._id }, { $set: { lastPrice: px, lastAt: new Date() } });
     if (!reason) return;
     if (px == null) px = Number(p.lastPrice) || Number(p.entry);
     const half = p.action === 'half';
