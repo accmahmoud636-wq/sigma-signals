@@ -215,6 +215,7 @@ label.l{font-size:11px;margin-bottom:4px}
       <div class="card" id="chCard">
         <div class="ch-head">
           <h2>📈 الصفقات المفتوحة</h2>
+          <div id="chPnl" style="display:none;flex:1;justify-content:center;align-items:center;gap:14px;min-width:0"></div>
           <div style="display:flex;gap:4px"><button class="ch-iv on" data-iv="1m" onclick="chIv('1m')">1د</button><button class="ch-iv" data-iv="5m" onclick="chIv('5m')">5د</button><button class="ch-iv" data-iv="15m" onclick="chIv('15m')">15د</button></div>
         </div>
         <div class="ch-tabs" id="chTabs"></div>
@@ -564,15 +565,20 @@ async function loadStats(){
 const LBL = {'rejected':'<span style="color:var(--red)">⛔ سهم رفضت</span>','sent':'<span style="color:var(--blue)">📨 اتبعت</span>','dry-run':'<span style="color:var(--yellow)">🧪 تجربة</span>','error':'<span style="color:var(--red)">❌ فشل</span>','skipped':'<span style="color:var(--muted2)">↷ تخطي</span>'};
 const PST = {pending:'<span style="color:var(--yellow)">⏳ مستني التنفيذ</span>',unfilled:'<span style="color:var(--red)">⚠️ ما اتنفذش</span>',expired:'<span style="color:var(--muted2)">⌛ انتهى</span>',open:'<span style="color:var(--blue)">🔵 مفتوحة</span>',closing:'<span style="color:var(--yellow)">⏳ بيتباع</span>',closed:'<span style="color:var(--green)">✅ مقفولة</span>',error:'<span style="color:var(--red)">❌ فشل البيع</span>',rejected:'<span style="color:var(--red)">⛔ سهم رفضت</span>'};
 const tm = d => d ? new Date(d).toLocaleTimeString('ar',{hour:'2-digit',minute:'2-digit'}) : '';
-function pnlOf(s){ const p=s.position; if(!p) return null; if(p.pnl!=null) return p.pnl; if(p.status==='open'&&p.lastPrice&&p.entry) return (p.lastPrice-p.entry)*p.qty; return null; }
-function stOf(s){ const t=s.tradeResult||{}, p=s.position; if(t.status==='sent'&&p) return p.status==='closed'&&p.exitPrice==null ? '<span style="color:var(--muted2)">ℹ️ مش في المحفظة</span>' : (PST[p.status]||p.status); return LBL[t.status]||t.status||'—'; }
+function pnlOf(s){ const p=s.position; if(!p) return null; if(realSold(p)) return p.real.sold.pl; if(unconfirmed(p)) return null; if(p.pnl!=null) return p.pnl; if(p.status==='open'&&p.lastPrice&&p.entry) return (p.lastPrice-p.entry)*p.qty; return null; }
+function realSold(p){ return p&&p.real&&p.real.sold; }
+function unconfirmed(p){ return p&&p.status==='closed'&&p.exitPrice!=null&&p.real&&!p.real.sold; }
+function stOf(s){ const t=s.tradeResult||{}, p=s.position;
+  if(realSold(p)) return '<span style="color:var(--green)">✅ اتباعت فعلاً في سهم</span>';
+  if(unconfirmed(p)){ const l=p.real.last; return '<span style="color:var(--yellow)">⚠️ البوت سجّل بيع بس سهم ما نفّذتش'+(l?'<br><small>آخر أمر بيع في سهم: '+(l.statusDesc||l.status||'—')+'</small>':'<br><small>مفيش أمر بيع في سهم</small>')+'</span>'; }
+  if(t.status==='sent'&&p) return p.status==='closed'&&p.exitPrice==null ? '<span style="color:var(--muted2)">ℹ️ مش في المحفظة</span>' : (PST[p.status]||p.status); return LBL[t.status]||t.status||'—'; }
 function renderTrades(){
   const list = TR.filter(s => F==='all' || (s.tradeResult||{}).status===F);
   if(!list.length){ $('trades').innerHTML='<tr><td colspan="8" class="empty">لا توجد عمليات</td></tr>'; return; }
   $('trades').innerHTML = list.map(s=>{const t=s.tradeResult||{}, p=s.position; const pn=pnlOf(s);
     const buy = t.qty ? `${p&&p.filledAt?p.qty:t.qty} @ $${p&&p.filledAt?(+p.entry).toFixed(4):t.limit}<br><small style="color:var(--muted2)">${money((t.qty||0)*(t.limit||0))}${p&&p.filledAt?' · نُفّذ '+tm(p.filledAt):''}</small>` : '—';
-    const sell = p&&p.exitPrice!=null ? `$${(+p.exitPrice).toFixed(4)}<br><small style="color:var(--muted2)">${tm(p.closedAt)}</small>` : (p&&p.status==='open'&&p.lastPrice?`<small style="color:var(--muted2)">الحالي $${(+p.lastPrice).toFixed(4)}</small>`:'—');
-    const pct = p&&p.pct!=null ? ` (${p.pct>=0?'+':''}${(+p.pct).toFixed(2)}%)` : '';
+    const sell = realSold(p) ? `$${(+p.real.sold.avg).toFixed(4)}<br><small style="color:var(--muted2)">${tm(p.real.sold.time)} · فعلي</small>` : unconfirmed(p) ? `<small style="color:var(--yellow)">لم يُنفَّذ في سهم<br>(البوت حسب ${(+p.exitPrice).toFixed(4)})</small>` : p&&p.exitPrice!=null ? `$${(+p.exitPrice).toFixed(4)}<br><small style="color:var(--muted2)">${tm(p.closedAt)}</small>` : (p&&p.status==='open'&&p.lastPrice?`<small style="color:var(--muted2)">الحالي $${(+p.lastPrice).toFixed(4)}</small>`:'—');
+    const pct = !realSold(p)&&!unconfirmed(p)&&p&&p.pct!=null ? ` (${p.pct>=0?'+':''}${(+p.pct).toFixed(2)}%)` : '';
     const note = (p&&p.reason) || (t.error||'');
     return `<tr>
     <td class="m">${t.at?tm(t.at):'—'}</td><td class="m"><b>${s.symbol}</b></td><td>${stOf(s)}</td>
@@ -821,8 +827,8 @@ function chInit(){
   chSyncBtns();
 }
 function chIv(iv){ chIvl=iv; document.querySelectorAll('.ch-iv').forEach(b=>b.classList.toggle('on',b.dataset.iv===iv)); if(chAll){ Object.values(GR).forEach(g=>{g.seen=null;g.fit=true;}); gridRender(); } else loadChart(true); }
-function chPick(s){ chAll=false; chSym=s; meas=null; chMode_view(); renderChTabs(); loadChart(true); }
-function chPickAll(){ chAll=true; chMode_view(); renderChTabs(); gridRender(); }
+function chPick(s){ chAll=false; chSym=s; meas=null; chPnlRender(); chMode_view(); renderChTabs(); loadChart(true); }
+function chPickAll(){ chAll=true; chPnlRender(); chMode_view(); renderChTabs(); gridRender(); }
 function chMode_view(){ const has=CHP.length>0;
   $('chBox').style.display=has&&!chAll?'block':'none'; $('chInfo').style.display=has&&!chAll?'flex':'none';
   $('chTools').style.display=has&&!chAll?'flex':'none'; $('chGrid').style.display=has&&chAll?'grid':'none'; }
@@ -846,10 +852,24 @@ async function loadPositions(){
   }catch(_){}
   const has=CHP.length>0;
   $('chEmpty').style.display=has?'none':'block'; $('chBox').style.display=has?'block':'none'; $('chInfo').style.display=has?'flex':'none'; $('chTools').style.display=has?'flex':'none';
-  if(!has){ chSym=null; chAll=false; $('chTabs').innerHTML=''; chMode_view(); gridClear(); return; }
+  if(!has){ chSym=null; chAll=false; chPnlRender(); $('chTabs').innerHTML=''; chMode_view(); gridClear(); return; }
   if(!CHP.find(p=>p.symbol===chSym)) chSym=CHP[0].symbol;
   if(chAll&&CHP.length<2) chAll=false;
   chMode_view(); renderChTabs(); if(chAll) gridRender(); else loadChart(false);
+}
+const PNL={};
+function chPnlRender(){
+  const el=$('chPnl'); if(!el) return;
+  if(!CHP.length){ el.style.display='none'; return; }
+  let sym,usd,pct,cost;
+  if(chAll){ const ks=CHP.map(p=>PNL[p.symbol]).filter(Boolean); if(!ks.length){ el.style.display='none'; return; }
+    usd=ks.reduce((a,x)=>a+x.usd,0); cost=ks.reduce((a,x)=>a+x.cost,0); pct=cost?usd/cost*100:0; sym='الكل'; }
+  else { const x=PNL[chSym]; if(!x){ el.style.display='none'; return; } sym=chSym; usd=x.usd; pct=x.pct; }
+  const c=usd>=0?'#22c55e':'#ef4444', sg=usd>=0?'+':'-';
+  el.style.display='flex';
+  el.innerHTML=`<span style="font-weight:800;color:#e2e8f0;font-size:15px">${sym}</span>
+    <span dir="ltr" style="font-family:var(--mono);font-weight:800;font-size:26px;color:${c}">${sg}$${Math.abs(usd).toFixed(2)}</span>
+    <span dir="ltr" style="font-family:var(--mono);font-weight:700;font-size:18px;color:${c}">${sg}${Math.abs(pct).toFixed(2)}%</span>`;
 }
 async function loadChart(fit){
   if(!chSym || drag) return; chInit(); if(!chart) return;
@@ -875,6 +895,7 @@ async function loadChart(fit){
   if(fit) chart.timeScale().fitContent();
   chLegend(null); chOverlay();
   const last=c[c.length-1].close, pct=(last-p.entry)/p.entry*100, pnl=(last-p.entry)*p.qty;
+  PNL[p.symbol]={usd:pnl,pct,cost:p.entry*p.qty}; chPnlRender();
   const toTp=p.tp?((p.tp-last)/last*100):null;
   $('chInfo').innerHTML=`<span>السهم <b>${p.symbol}</b></span><span>كمية <b>${p.qty}</b></span><span>دخول <b>$${(+p.entry).toFixed(4)}</b></span>
     <span>الحالي <b>$${last.toFixed(4)}</b></span><span style="color:${pnl>=0?'#22c55e':'#ef4444'}">الربح <b>${pnl>=0?'+':''}${pnl.toFixed(2)}$ (${pct.toFixed(2)}%)</b></span>
@@ -1041,6 +1062,7 @@ async function gridRender(){
     g.cs.setMarkers(bar&&!p.ext?[{time:bar.time,position:'belowBar',color:'#3b82f6',shape:'arrowUp',text:'شراء '+p.qty}]:[]);
     if(g.fit){ g.chart.timeScale().fitContent(); g.fit=false; }
     const last=c[c.length-1].close, pct=(last-p.entry)/p.entry*100, pnl=(last-p.entry)*p.qty;
+    PNL[p.symbol]={usd:pnl,pct,cost:p.entry*p.qty}; chPnlRender();
     const el=$('gci-'+p.symbol); if(el) el.innerHTML=`<span dir="ltr" style="color:${pnl>=0?'#22c55e':'#ef4444'};font-family:var(--mono)">$${last.toFixed(4)} · ${pnl>=0?'+':''}${pnl.toFixed(2)}$ (${pct.toFixed(2)}%)</span>`;
   }));
 }
