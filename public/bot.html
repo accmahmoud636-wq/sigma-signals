@@ -837,6 +837,7 @@ function renderChTabs(){
 }
 async function loadPositions(){
   try{ const r=await fetch('/api/bot/positions',{headers:H}); if(!r.ok) return; CHP=await r.json(); }catch(_){ return; }
+  try{ const ro=await fetch('/api/bot/open-orders',{headers:H}); if(ro.ok) OO=await ro.json(); }catch(_){}
   // أي سهم أمريكي في محفظة سهم وملوش صفقة عند البوت يظهر برضه (علامة "من المحفظة")
   try{
     const rp=await fetch('/api/bot/portfolio',{headers:H});
@@ -857,7 +858,7 @@ async function loadPositions(){
   if(chAll&&CHP.length<2) chAll=false;
   chMode_view(); renderChTabs(); if(chAll) gridRender(); else loadChart(false);
 }
-const PNL={};
+const PNL={}; let OO=[];
 function chPnlRender(){
   const el=$('chPnl'); if(!el) return;
   if(!CHP.length){ el.style.display='none'; return; }
@@ -888,6 +889,8 @@ async function loadChart(fit){
   const L=(price,color,title,style)=>price&&chLines.push(cs.createPriceLine({price:+price,color,lineWidth:2,lineStyle:style,axisLabelVisible:true,title}));
   lvl={tp:null,sl:null,pos:p};
   L(p.entry,'#3b82f6',p.ext?'متوسط التكلفة':'دخول',0); if(!S.trailOn&&p.tp){ L(p.tp,'#22c55e','🎯 هدف ⇕',2); lvl.tp=chLines[chLines.length-1]; } if(p.sl){ L(p.sl,'#ef4444','🛑 وقف ⇕',2); lvl.sl=chLines[chLines.length-1]; } if(S.trailOn&&p.entry) L(p.trailStop||(+p.entry*(1+(S.trailStart||0)/100)),'#f59e0b',p.trailStop?'📈 متحرك':'📈 يبدأ',1);
+  // أوامر سهم المعلّقة على السهم ده (بيع فوق السعر = هدف معلّق)
+  OO.filter(o=>o.symbol===p.symbol).forEach(o=>L(o.price,o.side==='SELL'?'#f97316':'#60a5fa',(o.side==='SELL'?'🔴 بيع معلّق ':'🟢 شراء معلّق ')+o.qty,2));
   // علامة الدخول على الشمعة
   const ot=Math.floor(new Date(p.openedAt).getTime()/1000);
   const bar=[...c].reverse().find(x=>x.time<=ot);
@@ -1058,6 +1061,7 @@ async function gridRender(){
     g.lines.forEach(l=>g.cs.removePriceLine(l)); g.lines=[];
     const L=(price,color,title,style)=>price&&g.lines.push(g.cs.createPriceLine({price:+price,color,lineWidth:2,lineStyle:style,axisLabelVisible:true,title}));
     L(p.entry,'#3b82f6','دخول',0); if(p.tp) L(p.tp,'#22c55e','🎯',2); if(p.sl) L(p.sl,'#ef4444','🛑',2);
+    OO.filter(o=>o.symbol===p.symbol).forEach(o=>L(o.price,o.side==='SELL'?'#f97316':'#60a5fa',(o.side==='SELL'?'🔴 ':'🟢 ')+o.qty,2));
     const ot=Math.floor(new Date(p.openedAt).getTime()/1000); const bar=[...c].reverse().find(x=>x.time<=ot);
     g.cs.setMarkers(bar&&!p.ext?[{time:bar.time,position:'belowBar',color:'#3b82f6',shape:'arrowUp',text:'شراء '+p.qty}]:[]);
     if(g.fit){ g.chart.timeScale().fitContent(); g.fit=false; }
