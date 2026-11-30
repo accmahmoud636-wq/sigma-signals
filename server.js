@@ -1394,6 +1394,34 @@ function tvScan(body) {
     r.on('timeout', () => r.destroy(new Error('timeout'))); r.on('error', reject); r.write(data); r.end();
   });
 }
+// ─── خبر السهم (TradingView Headlines) + تقييم بالكلمات المفتاحية ───
+const _newsCache = {};
+function getJson(host, path) {
+  return new Promise((resolve, reject) => {
+    const r = https.get({ hostname: host, path, timeout: 8000, headers: { 'User-Agent': 'Mozilla/5.0', Origin: 'https://www.tradingview.com' } }, (rs) => {
+      let d = ''; rs.on('data', (c) => (d += c)); rs.on('end', () => { try { if (rs.statusCode !== 200) return reject(new Error('HTTP ' + rs.statusCode)); resolve(JSON.parse(d)); } catch (e) { reject(e); } });
+    });
+    r.on('timeout', () => r.destroy(new Error('timeout'))); r.on('error', reject);
+  });
+}
+const NEG_RE = /offering|dilut|reverse (stock )?split|delist|downgrad|investigation|lawsuit|class action|going concern|bankrupt|default|halt(ed)?\b|recall|sec charges|resign|warrants?\b|registered direct|private placement|shelf (registration|offering)|at-the-market|atm program/i;
+const POS3_RE = /fda (approv|clear)|\bapprov(ed|al)\b|acquir|acquisition|merger|buyout|take[- ]private|to be acquired|\bbeats?\b|raises? (full[- ]year |fy |its )?(guidance|outlook|forecast)|record (revenue|quarter|sales)|breakthrough|phase (3|iii)|topline|positive (data|results|topline|interim)|\bawarded\b|strategic alternatives|tender offer/i;
+const POS2_RE = /contract|partnership|collaborat|agreement|purchase order|launch|patent|expands?|upgrade|initiates?|buy rating|price target (raise|boost|increase)|grant\b|selected|clearance|designation|deal\b|order\b/i;
+async function newsFor(tv) {
+  const c = _newsCache[tv]; if (c && Date.now() - c.at < 5 * 60e3) return c.v;
+  const j = await getJson('news-headlines.tradingview.com', '/v2/headlines?client=web&lang=en&symbol=' + encodeURIComponent(tv));
+  const arr = (Array.isArray(j) ? j : (j.items || j.data || [])).map((n) => ({ title: String(n.title || ''), at: Number(n.published || 0) * 1000, link: n.link || (n.storyPath ? 'https://www.tradingview.com' + n.storyPath : ''), src: n.source || (n.provider && n.provider.name) || '' })).filter((n) => n.title && n.at);
+  const fresh = arr.filter((n) => Date.now() - n.at < 48 * 3600e3).sort((a, b) => b.at - a.at);
+  let v;
+  if (!fresh.length) v = { tag: 'none', strength: 0, label: '⚪ بدون خبر — حركة مضاربية/فنية' };
+  else {
+    const neg = fresh.find((n) => NEG_RE.test(n.title));
+    const p3 = fresh.find((n) => POS3_RE.test(n.title) && !NEG_RE.test(n.title)), p2 = fresh.find((n) => POS2_RE.test(n.title) && !NEG_RE.test(n.title));
+    const pick = neg ? { n: neg, tag: 'neg', strength: 2, label: '🔴 خبر سلبي / طرح أو تخفيف' } : p3 ? { n: p3, tag: 'pos', strength: 3, label: '🟢 إيجابي — قوي' } : p2 ? { n: p2, tag: 'pos', strength: 2, label: '🟢 إيجابي — متوسط' } : { n: fresh[0], tag: 'neutral', strength: 1, label: '🟡 خبر عادي / غير محسوم' };
+    v = { tag: pick.tag, strength: pick.strength, label: pick.label, title: pick.n.title, link: pick.n.link, src: pick.n.src, at: pick.n.at, count: fresh.length };
+  }
+  _newsCache[tv] = { at: Date.now(), v }; return v;
+}
 app.get('/api/bot/movers', auth, adminOnly, async (req, res) => {
   try {
     const ses = ['pre', 'reg', 'post'].includes(req.query.s) ? req.query.s : 'reg';
@@ -1413,7 +1441,8 @@ app.get('/api/bot/movers', auth, adminOnly, async (req, res) => {
       columns: ['name', 'description', f.px, f.chg, f.vol],
       sort: { sortBy: f.chg, sortOrder: 'desc' }, range: [0, 5]
     });
-    const top = (j.data || []).map((x) => ({ symbol: x.d[0], name: x.d[1], price: x.d[2], pct: x.d[3], volume: x.d[4] })).filter((x) => x.symbol);
+    const top = (j.data || []).map((x) => ({ symbol: x.d[0], tv: x.s, name: x.d[1], price: x.d[2], pct: x.d[3], volume: x.d[4] })).filter((x) => x.symbol);
+    await Promise.all(top.map(async (t) => { t.news = await newsFor(t.tv || t.symbol).catch(() => null); }));
     const data = { at: new Date(), session: ses, top, scanned: j.totalCount || top.length };
     _mvCache[ses] = { at: Date.now(), data };
     res.json(data);
