@@ -1257,6 +1257,30 @@ app.get('/api/bot/strategies', auth, adminOnly, async (req, res) => {
 });
 
 // Move a position's target / stop from the chart - the bot reads tp/sl every 2s, so the change is live immediately
+// بيع عند الهدف: الشارت بيرسم خط الهدف والبوت بيراقب السعر، ولما يلمسه يبعت أمر البيع في سهم
+app.post('/api/bot/watch-sell', auth, adminOnly, async (req, res) => {
+  try {
+    const symbol = String(req.body.symbol || '').toUpperCase().replace(/[^A-Z0-9.\-]/g, '').slice(0, 12);
+    const qty = Math.floor(Number(req.body.qty)), price = Number(req.body.price);
+    if (!symbol || !(qty > 0) || !(price > 0)) return res.status(400).json({ error: 'الرمز والكمية والسعر مطلوبين' });
+    const col = mongoose.connection.collection('botpositions');
+    const pf = await mongoose.connection.collection('sahmportfolio').findOne({ key: 'sahm' });
+    const holds = (((pf || {}).US || {}).queryHoldsList || {}).holdsList || [];
+    const h = holds.find((x) => String(x.stockCode).toUpperCase() === symbol);
+    const have = h ? Number(h.enableAmount != null ? h.enableAmount : h.currentAmount) || 0 : 0;
+    if (have <= 0) return res.status(400).json({ error: symbol + ' مش موجود في محفظة سهم' });
+    const open = await col.findOne({ symbol, market: 'US', status: 'open' });
+    if (open) {
+      await col.updateOne({ _id: open._id }, { $set: { tp: price, levelsEditedAt: new Date() } });
+      return res.json({ ok: true, msg: `🎯 الهدف على ${symbol} بقى ${price}$ — البوت هيبيع ${open.qty} سهم لما السعر يلمسه` });
+    }
+    const q = Math.min(qty, have), cost = Number(h.costPrice) || Number(h.lastPrice) || price;
+    await col.insertOne({ symbol, qty: q, entry: cost, tp: price, sl: null, signalId: null, market: 'US', status: 'open',
+      openedAt: new Date(), filledAt: new Date(), manual: true, origin: 'watch-sell' });
+    res.json({ ok: true, msg: `🎯 تمام: البوت هيراقب ${symbol} ولما السعر يلمس ${price}$ هيبيع ${q} سهم` });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
 app.post('/api/bot/positions/:id/levels', auth, adminOnly, async (req, res) => {
   try {
     const tp = req.body && req.body.tp != null ? Number(req.body.tp) : null;
