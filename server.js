@@ -1382,6 +1382,67 @@ app.get('/api/bot/open-orders', auth, adminOnly, async (req, res) => {
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
+// ─── أكتر الأسهم الأمريكية حركة (قبل السوق / في السوق / بعد السوق) — من Yahoo ───
+let _yCrumb = null;
+function yReq(path, headers) {
+  return new Promise((resolve, reject) => {
+    const r = https.get({ hostname: path.host || 'query1.finance.yahoo.com', path: path.p, headers: Object.assign({ 'User-Agent': 'Mozilla/5.0' }, headers || {}), timeout: 8000 }, (rs) => {
+      let d = ''; rs.on('data', (c) => (d += c)); rs.on('end', () => resolve({ status: rs.statusCode, headers: rs.headers, body: d }));
+    });
+    r.on('timeout', () => { r.destroy(new Error('timeout')); }); r.on('error', reject);
+  });
+}
+async function yCrumb(force) {
+  if (_yCrumb && !force && Date.now() - _yCrumb.at < 3600e3) return _yCrumb;
+  const a = await yReq({ host: 'fc.yahoo.com', p: '/' });
+  const cookie = (a.headers['set-cookie'] || []).map((c) => c.split(';')[0]).join('; ');
+  const c = await yReq({ p: '/v1/test/getcrumb' }, { Cookie: cookie });
+  if (c.status !== 200 || !c.body || c.body.length > 40) throw new Error('crumb ' + c.status);
+  return (_yCrumb = { cookie, crumb: c.body, at: Date.now() });
+}
+let _mv = { at: 0, data: null };
+async function loadMovers() {
+  if (_mv.data && Date.now() - _mv.at < 45000) return _mv.data;
+  const ids = ['day_gainers', 'small_cap_gainers', 'most_actives', 'aggressive_small_caps'];
+  const bySym = {};
+  let anyOk = false, lastErr = '';
+  for (const id of ids) {
+    for (let t = 0; t < 2; t++) {
+      try {
+        const k = await yCrumb(t === 1);
+        const r = await yReq({ p: `/v1/finance/screener/predefined/saved?scrIds=${id}&count=100&formatted=false&crumb=${encodeURIComponent(k.crumb)}` }, { Cookie: k.cookie });
+        if (r.status !== 200) { lastErr = 'HTTP ' + r.status; continue; }
+        const q = ((((JSON.parse(r.body) || {}).finance || {}).result || [])[0] || {}).quotes || [];
+        q.forEach((x) => { if (x.symbol && !/[.=^-]/.test(x.symbol)) bySym[x.symbol] = Object.assign(bySym[x.symbol] || {}, x); });
+        anyOk = true; break;
+      } catch (e) { lastErr = e.message; }
+    }
+  }
+  if (!anyOk) throw new Error('Yahoo ما ردّتش (' + lastErr + ')');
+  const num = (v) => (typeof v === 'number' && isFinite(v) ? v : null);
+  const list = Object.values(bySym).map((x) => ({
+    symbol: x.symbol, name: x.shortName || x.longName || '', state: x.marketState,
+    price: num(x.regularMarketPrice), volume: num(x.regularMarketVolume), avgVol: num(x.averageDailyVolume3Month),
+    reg: num(x.regularMarketChangePercent),
+    pre: num(x.preMarketChangePercent), prePrice: num(x.preMarketPrice),
+    post: num(x.postMarketChangePercent), postPrice: num(x.postMarketPrice)
+  }));
+  _mv = { at: Date.now(), data: { at: new Date(), list } };
+  return _mv.data;
+}
+app.get('/api/bot/movers', auth, adminOnly, async (req, res) => {
+  try {
+    const d = await loadMovers();
+    const ses = ['pre', 'reg', 'post'].includes(req.query.s) ? req.query.s : 'reg';
+    const minPrice = Number(req.query.minPrice) || 0;
+    const key = ses === 'reg' ? 'reg' : ses, pkey = ses === 'pre' ? 'prePrice' : ses === 'post' ? 'postPrice' : 'price';
+    const top = d.list.filter((x) => x[key] != null && x[key] > 0 && (x[pkey] || x.price || 0) >= minPrice)
+      .sort((a, b) => b[key] - a[key]).slice(0, 5)
+      .map((x) => ({ symbol: x.symbol, name: x.name, price: x[pkey] || x.price, pct: x[key], volume: x.volume, state: x.state }));
+    res.json({ at: d.at, session: ses, top, scanned: d.list.length });
+  } catch (e) { res.status(502).json({ error: e.message }); }
+});
+
 app.get('/api/bot/trades', auth, adminOnly, async (req, res) => {
   try {
     const list = await Signal.find({ 'tradeResult.broker': 'sahm' })
