@@ -211,15 +211,6 @@ label.l{font-size:11px;margin-bottom:4px}
 
   <!-- ===== 📈 التداول ===== -->
   <section class="pane on" id="p-trade">
-    <div class="card" id="mvCard" style="margin-bottom:14px">
-      <div class="row-h" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><h2 style="margin:0">🚀 أكتر 5 أسهم أمريكية حركة</h2>
-        <div style="display:flex;gap:4px;margin-inline-start:auto">
-          <button class="pf-tab" data-s="pre" onclick="mvSet('pre')">🌅 قبل السوق</button>
-          <button class="pf-tab" data-s="reg" onclick="mvSet('reg')">📈 في السوق</button>
-          <button class="pf-tab" data-s="post" onclick="mvSet('post')">🌙 بعد السوق</button></div></div>
-      <div id="mvBody" class="hint" style="margin-top:8px">جاري التحميل...</div>
-      <div class="hint" style="margin-top:6px;font-size:11px">المصدر: TradingView Scanner — أسهم ناسداك/نيويورك/أميكس مرتبة بأعلى نسبة ارتفاع في الجلسة المختارة (بحد أدنى للحجم عشان نتجنب الأسهم الميتة). مش لحظي 100%.</div>
-    </div>
     <div class="g21">
       <div class="card" id="chCard">
         <div class="ch-head">
@@ -250,6 +241,16 @@ label.l{font-size:11px;margin-bottom:4px}
         <div id="chGrid"></div>
         <div id="chEmpty" class="empty">مفيش صفقات مفتوحة — أول ما البوت يشتري سهم هيظهر هنا بالشارت والدخول والهدف والوقف</div>
       </div>
+      <div style="display:flex;flex-direction:column;gap:12px;min-width:0">
+      <div class="card" id="mvCard" style="padding:10px">
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap"><h2 style="margin:0;font-size:14px">🚀 أكتر الأسهم حركة</h2>
+          <div style="display:flex;gap:3px;margin-inline-start:auto">
+            <button class="pf-tab" style="padding:2px 7px;font-size:11px" data-s="pre" onclick="mvSet('pre')">🌅 قبل</button>
+            <button class="pf-tab" style="padding:2px 7px;font-size:11px" data-s="reg" onclick="mvSet('reg')">📈 السوق</button>
+            <button class="pf-tab" style="padding:2px 7px;font-size:11px" data-s="post" onclick="mvSet('post')">🌙 بعد</button></div></div>
+        <div id="mvBody" class="hint" style="margin-top:6px">جاري التحميل...</div>
+        <div class="hint" style="margin-top:4px;font-size:10px">TradingView — التقييم بالكلمات المفتاحية في عناوين آخر 48 ساعة، مش تحليل كامل: افتح الخبر قبل الشراء.</div>
+      </div>
       <div class="card">
         <h2>🧪 إشارة تجريبية</h2>
         <div class="field"><input class="inp" id="tSym" type="text" placeholder="الرمز مثلاً SOUN" style="text-transform:uppercase"></div>
@@ -257,6 +258,7 @@ label.l{font-size:11px;margin-bottom:4px}
         <button class="btn btn-gold" onclick="sendTest()">إرسال إشارة BUY</button>
         <div class="hint">بتوصل للبوت زي تنبيه TradingView بالظبط. في وضع التجربة بيملا الأمر من غير إرسال.</div>
         <div class="hint" id="acctHint"></div>
+      </div>
       </div>
     </div>
 
@@ -929,6 +931,13 @@ async function loadChart(fit){
 loadPositions(); setInterval(loadPositions, 10000);
 // ===== 🚀 أكتر الأسهم حركة =====
 let MV_S=null;
+async function moverBuy(sym,last){
+  const v=prompt(`🛒 شراء ${sym}\nسعر الأمر المحدد (Limit) اللي هيتبعت لسهم وينتظر التنفيذ:\n(آخر سعر ${last})`, last);
+  if(v===null) return; const price=Number(v); if(!(price>0)) return toast('⚠️ سعر غير صحيح');
+  if(!S.dryRun && !confirm(`البوت على التنفيذ الحقيقي — هيشتري ${sym} بأمر محدد عند ${price}$ ويفضل منتظر التنفيذ. متأكد؟`)) return;
+  const r=await fetch('/api/admin/signals',{method:'POST',headers:H,body:JSON.stringify({symbol:sym,action:'BUY',price,strategy:'Movers 🚀'})});
+  toast(r.ok?`🛒 أمر شراء ${sym} اتبعت للبوت — تابع السجل`:'❌ فشل الإرسال'); setTimeout(()=>{loadTrades&&loadTrades();loadPositions();},3000);
+}
 function mvAuto(){ // الجلسة الحالية بتوقيت نيويورك
   const t=new Date(new Date().toLocaleString('en-US',{timeZone:'America/New_York'})), m=t.getHours()*60+t.getMinutes(), d=t.getDay();
   if(d>0&&d<6){ if(m>=570&&m<960) return 'reg'; if(m>=960) return 'post'; if(m<570) return 'pre'; }
@@ -942,10 +951,17 @@ async function loadMovers(){
     const r=await fetch('/api/bot/movers?s='+MV_S,{headers:H}); const j=await r.json();
     if(!r.ok) throw new Error(j.error||'فشل');
     if(!j.top.length){ el.innerHTML='مفيش أسهم متحركة في الجلسة دي دلوقتي (اتفحص '+j.scanned+' سهم).'; return; }
-    const fv=v=>v==null?'—':v>=1e6?(v/1e6).toFixed(1)+'M':v>=1e3?(v/1e3).toFixed(0)+'K':String(v);
-    el.innerHTML='<table style="width:100%"><thead><tr><th>#</th><th>السهم</th><th>السعر</th><th>التغيّر</th><th>حجم التداول</th><th></th></tr></thead><tbody>'+
-      j.top.map((x,i)=>`<tr><td>${i+1}</td><td class="m"><b>${x.symbol}</b><br><small style="color:var(--muted2)">${String(x.name).replace(/</g,'&lt;').slice(0,28)}</small></td><td class="m">$${(+x.price).toFixed(x.price<1?4:2)}</td><td class="m up">+${(+x.pct).toFixed(2)}%</td><td class="m">${fv(x.volume)}</td><td><a class="pf-tab" target="_blank" rel="noopener" href="https://www.tradingview.com/chart/?symbol=${x.symbol}">📊 شارت</a></td></tr>`).join('')+'</tbody></table>'+
-      '<div class="hint" style="font-size:11px;margin-top:4px">آخر تحديث '+new Date(j.at).toLocaleTimeString('ar-EG',{hour:'2-digit',minute:'2-digit'})+'</div>';
+    const esc=t=>String(t||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;');
+    const ago=ms=>{ const h=(Date.now()-ms)/3600000; return h<1?Math.max(1,Math.round(h*60))+' د':h<48?Math.round(h)+' س':Math.round(h/24)+' يوم'; };
+    const col={pos:'#22c55e',neg:'#ef4444',neutral:'#eab308',none:'#94a3b8'};
+    el.innerHTML=j.top.map(x=>{ const n=x.news; const c=n?col[n.tag]:'#94a3b8';
+      const why=n? `<div style="font-size:11px;color:${c};margin-top:2px">${esc(n.label)}${n.strength&&n.tag!=='none'?' · قوة '+'★'.repeat(n.strength)+'☆'.repeat(3-n.strength):''}${n.at?' · منذ '+ago(n.at):''}</div>`+
+        (n.title?`<a href="${esc(n.link||'#')}" target="_blank" rel="noopener" title="${esc(n.title)}" style="display:block;font-size:10.5px;color:var(--muted2);line-height:1.35;text-decoration:none;margin-top:1px">${esc(n.title).slice(0,95)}${n.title.length>95?'…':''}</a>`:'') : '<div style="font-size:11px;color:#94a3b8">⚪ الخبر غير متاح</div>';
+      return `<div style="border-top:1px solid var(--border2);padding:6px 0">
+        <div style="display:flex;align-items:center;gap:6px;direction:ltr;flex-wrap:wrap"><b style="font-family:var(--mono)">${esc(x.symbol)}</b><span class="m" style="font-size:12px">$${(+x.price).toFixed(x.price<1?4:2)}</span><span class="up m" style="font-size:12px">+${(+x.pct).toFixed(1)}%</span>
+        <a href="https://www.tradingview.com/chart/?symbol=${esc(x.tv||x.symbol)}" target="_blank" rel="noopener" style="font-size:11px;text-decoration:none" title="شارت">📊</a>
+        <button class="pf-tab" style="margin-inline-start:auto;padding:2px 9px;font-size:11px;color:var(--green);border-color:var(--green)" onclick="moverBuy('${esc(x.symbol)}',${+x.price})">🛒 شراء</button></div>${why}</div>`; }).join('')+
+      '<div class="hint" style="font-size:10px;margin-top:2px">آخر تحديث '+new Date(j.at).toLocaleTimeString('ar-EG',{hour:'2-digit',minute:'2-digit'})+'</div>';
   }catch(e){ el.innerHTML='<span style="color:var(--red)">⚠️ '+String(e.message).replace(/</g,'&lt;')+'</span>'; }
 }
 loadMovers(); setInterval(loadMovers, 60000);
