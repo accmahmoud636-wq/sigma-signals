@@ -1357,6 +1357,22 @@ app.get('/api/bot/trades', auth, adminOnly, async (req, res) => {
     const pos = await mongoose.connection.collection('botpositions').find({ signalId: { $in: ids } }).toArray();
     const byId = {}; pos.forEach((p) => { byId[String(p.signalId)] = p; });
     list.forEach((s) => { const p = byId[String(s._id)]; if (p) s.position = { status: p.status, qty: p.qty, entry: p.entry, filledAt: p.filledAt, exitPrice: p.exitPrice, closedAt: p.closedAt, pnl: p.pnl, pct: p.pct, reason: p.reason, tp: p.tp, sl: p.sl, lastPrice: p.lastPrice }; });
+    // تأكيد من أوامر سهم الحقيقية: هل البيع اتنفذ فعلاً في الحساب؟
+    try {
+      const syms = [...new Set(list.map((s) => s.symbol))];
+      const so = await mongoose.connection.collection('sahmorders').find({ symbol: { $in: syms }, side: 'SELL' }).sort({ time: -1 }).limit(400).toArray();
+      list.forEach((s) => {
+        const p = s.position; if (!p || p.status !== 'closed' || p.exitPrice == null) return;
+        const from = new Date(p.filledAt || s.receivedAt || 0).getTime() - 60000;
+        const mine = so.filter((o) => o.symbol === s.symbol && o.time && new Date(o.time).getTime() >= from);
+        const done = mine.filter((o) => o.filled > 0);
+        const filled = done.reduce((t, o) => t + o.filled, 0);
+        p.real = {
+          sold: filled ? { filled, avg: done.reduce((t, o) => t + o.filled * o.avg, 0) / filled, pl: done.some((o) => typeof o.pl === 'number') ? done.reduce((t, o) => t + (o.pl || 0), 0) : null, time: done[0].time } : null,
+          last: mine[0] ? { status: mine[0].status, statusDesc: mine[0].statusDesc, qty: mine[0].qty, price: mine[0].price, time: mine[0].time } : null
+        };
+      });
+    } catch (_) {}
     res.json(list);
   } catch(e) { res.status(500).json({ error: e.message }); }
 });
