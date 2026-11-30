@@ -1135,17 +1135,24 @@ async function sellOrder({ symbol, qty, price, confirm }) {
       return setOrder('preview', `📸 المعاينة جاهزة: بيع ${qty} ${symbol} بسعر ${price} — شوف الصورة، ولو كله صح اضغط "تأكيد البيع"`);
     }
     if (!sideOk) throw new Error('مش متأكد إن التذكرة على "بيع" — اتلغى');
-    // 4) إرسال + تأكيد
-    await sp.getByText('إرسال الأمر').locator('visible=true').first().click();
-    await sleep(1500);
-    if (await page.locator('input[type=password]').locator('visible=true').count()) throw new Error('سهم طالبة كلمة مرور التداول — افتح قفل التداول');
-    const ok = page.getByRole('button', { name: /^\s*(تأكيد|موافق|إرسال|تأكيد الأمر)\s*$/ }).locator('visible=true').last();
-    if (await ok.count()) { await ok.click(); await sleep(2500); }
+    // 4) إرسال + تأكيد (نفس مسار البيع التلقائي: زرار الإرسال الحقيقي + كلمة مرور التداول + فحص رد سهم)
+    orderWatchUntil = Date.now() + 40000; lastOrderReply = ''; pinJustAccepted = false;
+    await submitOrder(sp, 'بيع');
+    await confirmOrder();
+    if (pinJustAccepted) {
+      pinJustAccepted = false;
+      await sleep(600);
+      orderWatchUntil = Date.now() + 20000; lastOrderReply = '';
+      await submitOrder((await ticketPanel()) || sp, 'بيع');
+      await confirmOrder();
+    }
+    if (!(await verifySent(symbol))) throw new Error('ضغطت إرسال البيع بس مفيش طلب وصل لسهم');
+    const rej = orderRejection(lastOrderReply);
+    if (rej) throw new Error('سهم رفضت الأمر: ' + rej);
     await pushShot(`بعد إرسال بيع ${qty} ${symbol}`);
-    const after = (await page.locator('body').innerText().catch(() => '')).replace(/\s+/g, ' ');
-    const err = (after.match(/(فشل|مرفوض|رفض|غير كافي|خطأ)[^.،]{0,60}/) || [])[0];
-    tg(`🔴 <b>بيع من المنصة</b>\n${symbol} | كمية ${qty} | محدد ${price}` + (err ? `\n⚠️ ${err}` : ''));
-    return setOrder(err ? 'error' : 'sent', err ? 'سهم ردّت: ' + err : `✅ اتبعت أمر بيع ${qty} ${symbol} بسعر ${price} — راجع "أوامر اليوم"`);
+    tg(`🔴 <b>أمر بيع محدد من المنصة</b>\n${symbol} | كمية ${qty} | محدد ${price}\n(بيفضل معلق في سهم لحد ما السعر يوصله)`);
+    setTimeout(() => { refreshPortfolio().catch(() => {}); }, 4000); // يحدّث أوامر اليوم عشان تظهر على الشارت
+    return setOrder('sent', `✅ اتبعت أمر بيع ${qty} ${symbol} بسعر ${price} — معلق في سهم ويظهر على الشارت`);
   } catch (e) {
     await pushShot('خطأ في البيع');
     await page.keyboard.press('Escape').catch(() => {});
