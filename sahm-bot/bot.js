@@ -40,57 +40,11 @@ fs.mkdirSync(SHOTS, { recursive: true });
 
 // ---------- تليجرام ----------
 let Logs; // collection botlogs (سجل التطبيق في المنصة)
-
-// ── صياغة رسمية: كل رسائل السجل وتيليجرام وحالة المنصة تمر من هنا (لا تمس محددات المتصفح) ──
-const FORMAL = [
-  [/ما اتنفذش/g, 'لم يُنفَّذ'], [/اتنفذ فعلاً/g, 'نُفِّذ فعلياً'], [/اتنفذ/g, 'نُفِّذ'],
-  [/ما اتبعتش/g, 'لم يُرسَل'], [/اتبعت لسهم/g, 'أُرسل إلى سهم'], [/اتبعت/g, 'أُرسل'],
-  [/اتباعت/g, 'بِيعت'], [/اتباع نص/g, 'تم بيع نصف'], [/اتباع/g, 'تم بيع'],
-  [/اتلغى/g, 'أُلغي'], [/اتلغت/g, 'أُلغيت'], [/اتحفظ/g, 'حُفظ'], [/اتحدثت/g, 'تم تحديثها'], [/اتحدّث/g, 'تم تحديثه'],
-  [/اتحوّلت لسوق/g, 'تم التحويل إلى سوق'], [/اتحوّلت للمحفظة/g, 'تم التحويل إلى المحفظة'], [/اتحوّلت لـ ?/g, 'تم التحويل إلى '],
-  [/اتقفلت/g, 'أُغلقت'], [/اتقفل/g, 'أُغلق'], [/اتسجّل/g, 'سُجّل'], [/اتسجلت/g, 'سُجّلت'], [/اتسحب/g, 'تم استيراد'],
-  [/اتصوّرت/g, 'تم التقاط'], [/اتنقلت/g, 'نُقلت'], [/اتشال/g, 'أُزيل'], [/اتمسحت/g, 'حُذفت'], [/اتملت/g, 'اكتمل إعدادها'],
-  [/(?<![\u0621-\u064A])اتأكد/g, 'تأكد'], [/(?<![\u0621-\u064A])اتوقف/g, 'تم إيقاف'], [/(?<![\u0621-\u064A])اشتغل/g, 'تم تشغيل'],
-  [/مفيش أي/g, 'لا يوجد أي'], [/مفيش/g, 'لا يوجد'], [/مفيهاش/g, 'لا يتضمن'],
-  [/ما قدرتش أثبّت/g, 'تعذّر تثبيت'], [/ما قدرتش أختار/g, 'تعذّر اختيار'], [/ما قدرتش أضغط على/g, 'تعذّر الضغط على'],
-  [/ما قدرتش أتحوّل/g, 'تعذّر التحويل'], [/ما لقيتش/g, 'لم يُعثر على'],
-  [/ما ظهرتش/g, 'لم تظهر'], [/ما ظهرش/g, 'لم يظهر'], [/ما فتحتش/g, 'لم تُفتح'], [/ما نفعتش/g, 'لم تنجح'], [/ما نفعش/g, 'لم ينجح'], [/ما وصلش/g, 'لم يصل'], [/ما ردّش/g, 'لم يستجب'],
-  [/مش هبيع غير لما أتأكد إن السهم معاك/g, 'لن يُنفَّذ البيع إلا بعد التأكد من وجود السهم لديك'],
-  [/مش قادر أطلع منه/g, 'تعذّر الخروج منه'], [/مش راد/g, 'لا يستجيب'], [/مش هينفذ/g, 'لن ينفّذ'], [/مش هيبيع/g, 'لن يبيع'],
-  [/مش متاحة/g, 'غير متاحة'], [/مش موجود/g, 'غير موجود'], [/مش محفوظ/g, 'غير محفوظ'], [/مش ظاهر/g, 'غير ظاهر'], [/مش مدعوم/g, 'غير مدعوم'],
-  [/مش معروفة/g, 'غير معروفة'], [/مش مسجل دخول/g, 'غير مسجَّل الدخول'], [/مش متأكد/g, 'غير متأكد'], [/مش على/g, 'ليست على'], [/مش داخل/g, 'غير داخل'], [/مش في/g, 'ليس في'], [/(?<![\u0621-\u064A])مش /g, 'غير '],
-  [/لسه مستني التنفيذ/g, 'لا يزال بانتظار التنفيذ'], [/لسه مستنية/g, 'لا تزال بانتظار'], [/لسه طالبة/g, 'لا تزال تطلب'], [/لسه شغالة/g, 'لا تزال فعّالة'], [/(?<![\u0621-\u064A])لسه(?![\u0621-\u064A])/g, 'لا يزال'],
-  [/(?<![\u0621-\u064A])دلوقتي(?![\u0621-\u064A])/g, 'الآن'], [/النهارده/g, 'اليوم'], [/(?<![\u0621-\u064A])عشان(?![\u0621-\u064A])/g, 'لكي'],
-  [/(نافذة|قراءة|صفقة|محاولة) تانية/g, '$1 أخرى'], [/(نافذة|قراءة|صفقة) تاني/g, '$1 أخرى'], [/(?<![\u0621-\u064A])تاني(?![\u0621-\u064A])/g, 'مرة أخرى'], [/تانية/g, 'أخرى'],
-  [/بوت سهم/g, 'نظام سهم'], [/البوت/g, 'النظام'],
-  [/هيدخله لوحده/g, 'سيدخله تلقائياً'], [/لوحده/g, 'تلقائياً'], [/بيفضل/g, 'يبقى'], [/بيتباع/g, 'قيد البيع'], [/بيملا/g, 'يُعدّ'],
-  [/(?<![\u0621-\u064A])بي(?=(?:بيع|شتري|حدّث|حدث|عيد|حاول|ختار|راقب|حدد|ستخدم|سحب|صوّر|دخل|حسب|شتغل|وصل))/g, 'ي'],
-  [/(?<![\u0621-\u064A])هي(?!ئ|كل)(?=[ء-ي])/g, 'سي'], [/(?<![\u0621-\u064A])هت(?=[ء-ي])/g, 'ست'],
-  [/(\S*(?:ة|الأسهم|الأوامر|الطلبات|الخانات|الأزرار|النتائج))\s+اللي(?![\u0621-\u064A])/g, '$1 التي'], [/(?<![\u0621-\u064A])اللي(?![\u0621-\u064A])/g, 'الذي'],
-  [/\s*(ال\S+)\s+دي(?![\u0621-\u064A])/g, ' هذه $1'], [/\s*(ال\S+)\s+ده(?![\u0621-\u064A])/g, ' هذا $1'],
-  [/(?<![\u0621-\u064A])كمان(?![\u0621-\u064A])/g, 'أيضاً'], [/فاضي/g, 'فارغ'], [/فاضية/g, 'فارغة'], [/بإيدك/g, 'يدوياً'], [/ولا حاجة/g, 'لا شيء'], [/كله صح/g, 'كل شيء صحيح'],
-  [/شوف الصورة/g, 'راجع الصورة'], [/(?<![\u0621-\u064A])سيب /g, 'اترك '], [/(?<![\u0621-\u064A])اقفل/g, 'أغلق'], [/اكتبه/g, 'أدخله'], [/(?<![\u0621-\u064A])اكتب /g, 'أدخل '], [/(?<![\u0621-\u064A])جرب /g, 'جرّب '],
-  [/عدّى/g, 'مضى'], [/شلت/g, 'أزيلت'], [/مقفولة/g, 'مغلقة'], [/بفتحها/g, 'ستُفتح'], [/بستخدم/g, 'يُستخدم'], [/برجّعها/g, 'ستُعاد'],
-  [/مستنية/g, 'بانتظار'], [/مستني/g, 'بانتظار'], [/قاعد في/g, 'قائم في'], [/متابعه/g, 'يتابعه'], [/متابعهم/g, 'يتابعهم'],
-  [/ضغطت/g, 'تم الضغط على'], [/\sبس(?=\s*(?:$|[<\n.،—]))/g, ' فقط'], [/\sبس\s/g, ' لكن '],
-  [/القايمة/g, 'القائمة'], [/نتايج/g, 'نتائج'], [/الدايرة الخضرا/g, 'الدائرة الخضراء'], [/زراير/g, 'أزرار'], [/زرار/g, 'زر'],
-  [/وضع التجربة/g, 'وضع المحاكاة'], [/تجربة:/g, 'محاكاة:'], [/تنفيذ حقيقي/g, 'تنفيذ فعلي'],
-];
-function formal(text) {
-  if (text == null) return text;
-  let s = String(text);
-  if (!/[؀-ۿ]/.test(s)) return s;
-  for (const [re, to] of FORMAL) s = s.replace(re, to);
-  return s;
-}
-
 function log(msg, level = 'info') {
-  msg = formal(msg);
   console.log(level === 'error' ? '✖' : '•', msg);
   if (Logs) Logs.insertOne({ level, msg: String(msg).replace(/<[^>]+>/g, ''), at: new Date() }).catch(() => {});
 }
 function tg(text, level) {
-  text = formal(text);
   log(text, level);
   const token = C.tgToken || process.env.TG_TOKEN, chat = C.tgChatId || process.env.TG_CHAT_ID;
   if (!token || !chat) return;
@@ -99,7 +53,6 @@ function tg(text, level) {
 }
 // Telegram message with inline buttons: rows = [[{text, data}], ...] (presses are handled by the platform webhook)
 function tgButtons(text, rows) {
-  text = formal(text);
   log(text);
   const token = C.tgToken || process.env.TG_TOKEN, chat = C.tgChatId || process.env.TG_CHAT_ID;
   if (!token || !chat) return;
@@ -554,6 +507,39 @@ async function checkPending(col) {
     await col.updateOne({ _id: o._id }, { $set: { status: 'closed', closedAt: new Date(), reason: 'مكررة — نفس الأسهم متابعة في صفقة تانية' } });
     tg(`🧹 ${o.symbol}: شلت صفقة مكررة من المتابعة (من غير بيع) — الأسهم اللي في المحفظة متابعة في صفقة واحدة بس`);
   }
+  await mergeSameSymbol(col).catch((e) => log('mergeSameSymbol: ' + e.message, 'warn'));
+}
+
+// دمج الصفقات المفتوحة على نفس السهم في صفقة واحدة:
+// الكمية = المجموع ، الدخول = متوسط مرجّح (أو متوسط التكلفة من سهم لو متاح) ، الهدف والوقف من المتوسط
+// كده خط واحد على الشارت ، والبيع بيبيع الكمية كلها مرة واحدة عند الهدف/الوقف
+async function mergeSameSymbol(col) {
+  const open = await col.find({ status: 'open' }).sort({ openedAt: 1 }).toArray();
+  const groups = {};
+  for (const o of open) (groups[o.market + ':' + o.symbol] = groups[o.market + ':' + o.symbol] || []).push(o);
+  for (const k of Object.keys(groups)) {
+    const g = groups[k];
+    if (g.length < 2) continue;
+    const [base, ...rest] = g;
+    if (g.some((o) => closingNow.has(String(o._id)))) continue; // فيه بيع شغال على السهم — نستنى
+    const qty = g.reduce((a, o) => a + (Number(o.qty) || 0), 0);
+    if (!(qty > 0)) continue;
+    let entry = g.reduce((a, o) => a + (Number(o.entry) || 0) * (Number(o.qty) || 0), 0) / qty;
+    // متوسط التكلفة الحقيقي من محفظة سهم لو الكمية مطابقة
+    const holds = await holdsOf(base.market);
+    const h = holds && holds.find((x) => String(x.stockCode).toUpperCase() === base.symbol);
+    if (h && Number(h.costPrice) > 0 && Math.abs(Number(h.currentAmount || h.enableAmount || 0) - qty) < 1) entry = Number(h.costPrice);
+    entry = round(entry);
+    const tp = round(entry * (1 + (C.tpPct || 5) / 100)), sl = round(entry * (1 - (C.slPct || 3) / 100));
+    const halfSold = g.reduce((a, o) => a + (Number(o.halfSold) || 0), 0);
+    const halfPnl = g.reduce((a, o) => a + (Number(o.halfPnl) || 0), 0);
+    const set = { qty, entry, tp, sl, mergedCount: g.length, mergedAt: new Date(), tries: 0 };
+    if (halfSold) { set.halfSold = halfSold; set.halfPnl = halfPnl; }
+    await col.updateOne({ _id: base._id }, { $set: set });
+    await col.updateMany({ _id: { $in: rest.map((o) => o._id) } }, { $set: { status: 'merged', mergedInto: base._id, closedAt: new Date() } });
+    tgButtons(`🔗 <b>دمج صفقات ${base.symbol}</b> (${g.length} صفقات)\nالكمية ${qty} | متوسط الدخول ${entry}\n🎯 ${tp} (+${C.tpPct || 5}%) | 🛑 ${sl} (-${C.slPct || 3}%) — البيع هيكون للكمية كلها`, posButtons(base._id));
+    log(`🔗 دمج ${g.length} صفقات ${base.symbol}: ${qty} سهم @ ${entry}`);
+  }
 }
 
 let monitorPausedLogged = false;
@@ -799,7 +785,7 @@ async function prepareTicket() {
   }
   await pickIn(panel, 1, useMarketOrder() ? /السوق/ : /المحدد/);
   await setSide(panel, 'شراء');
-  if (Date.now() - ticketAt > 3 * 3600 * 1000) { ticketAt = Date.now(); log('🎫 تذكرة التداول مفتوحة وجاهزة — مستنية الإشارة'); }
+  if (Date.now() - ticketAt > 10 * 60 * 1000) { ticketAt = Date.now(); log('🎫 تذكرة التداول مفتوحة وجاهزة — مستنية الإشارة'); }
   return panel;
 }
 
@@ -866,20 +852,6 @@ async function priceField(panel) {
 }
 
 // ---------- حجم الأمر (سعر الليمت + المبلغ + الكمية) ----------
-// أحدث قراءة للقوة الشرائية: من قراءة صفحة المحافظ أو من بيانات المحفظة المحفوظة (تتحدث من ردود سهم نفسها)
-let BPX = null;
-async function loadBP() {
-  try {
-    const pf = await mongoose.connection.collection('sahmportfolio').findOne({ key: 'sahm' }, { projection: { 'US.queryAllAsset': 1, 'US.at': 1, 'US.fund': 1 } });
-    const u = pf && pf.US; const v = u && u.queryAllAsset && u.queryAllAsset.security && Number(u.queryAllAsset.security.buyingPower);
-    if (u && isFinite(v) && u.at && (!C.fundAccount || !u.fund || String(u.fund) === String(C.fundAccount))) BPX = { buyingPower: v, at: u.at, currency: 'USD' };
-  } catch (_) {}
-}
-function bpNow() {
-  const c = [C.account, BPX].filter((a) => a && a.currency === 'USD' && a.buyingPower != null && isFinite(a.buyingPower) && a.at && Date.now() - new Date(a.at).getTime() <= 3 * 3600 * 1000);
-  c.sort((x, y) => new Date(y.at) - new Date(x.at));
-  return c[0] || null;
-}
 function sizeOrder(sig, quiet) {
   const limit = round(sig.price * (1 + C.offsetPct / 100));
   let amount = C.amount;
@@ -888,26 +860,24 @@ function sizeOrder(sig, quiet) {
     if (net) amount = net * C.sizePct / 100;
     else if (!quiet) log(`نسبة من المحفظة: قيمة الحساب بالدولار مش معروفة — استخدام المبلغ الثابت ${C.amount}$`, 'warn');
   }
-  // تقليص المبلغ ليتناسب مع القوة الشرائية المتاحة (قراءة حديثة فقط) — هامش 2% للعمولة والانزلاق
-  const A = bpNow(); let capped = false;
-  if (A) {
-    const room = Math.max(0, Number(A.buyingPower) * 0.98);
-    if (amount > room) { amount = room; capped = true; }
-  }
+  // ما نطلبش أكتر من القوة الشرائية (صافي الأصول فيه قيمة الأسهم اللي معاك، مش كاش)
+  const bp = C.account && C.account.currency === 'USD' && isFinite(C.account.buyingPower) ? Number(C.account.buyingPower) : null;
+  let capped = false;
+  if (bp != null && amount > bp * 0.98) { amount = Math.max(bp * 0.98, 0); capped = true; }
   const qty = Math.floor(amount / (C.orderType === 'limit' ? limit : sig.price * 1.01));
-  if (capped && !quiet) log(`تم تقليص حجم الأمر ليتناسب مع القوة الشرائية المتاحة (${Number(A.buyingPower).toFixed(2)}$) — الكمية ${qty}`, 'warn');
   return { limit, amount, qty, capped };
 }
 
 // فحص الرصيد قبل الشراء — من آخر قراءة للقوة الشرائية (بتتحدث كل دقيقة، من غير ما نكلم سهم)
 // بيرجّع رسالة لو الرصيد واضح إنه مش كفاية، و null لو كفاية أو لو الرصيد مش معروف (ساعتها الأمر بيتبعت عادي)
 function fundsProblem(sig) {
-  const a = bpNow();
-  if (!a) return null;
+  const a = C.account;
+  if (!a || a.currency !== 'USD' || a.buyingPower == null || !isFinite(a.buyingPower)) return null;
+  // الحجم بقى متقص على القوة الشرائية — نوقف بس لو مش كفاية لسهم واحد
   const { limit, qty } = sizeOrder(sig, true);
-  const cost = Math.max(qty, 1) * limit;
-  if (qty >= 1 && cost <= a.buyingPower) return null;
-  return `الصفقة محتاجة ~${cost.toFixed(2)}$ والقوة الشرائية ${Number(a.buyingPower).toFixed(2)}$`;
+  if (qty >= 1) return null;
+  const age = a.at ? Math.round((Date.now() - new Date(a.at).getTime()) / 60000) : null;
+  return `القوة الشرائية ${Number(a.buyingPower).toFixed(2)}$ مش كفاية لسهم واحد بسعر ${limit}$` + (age != null ? ` (آخر قراءة من ${age} د)` : '');
 }
 
 // رد سهم على الأمر: هل فيه رفض؟ (رصيد غير كافي / مرفوض ...) — بيرجّع نص السبب أو null
@@ -925,8 +895,8 @@ function orderRejection(reply) {
 // ---------- تنفيذ أمر شراء ----------
 async function placeBuy(sig) {
   const symbol = sig.symbol.toUpperCase();
-  if (!BPX) await loadBP();
-  const { limit, amount, qty } = sizeOrder(sig);
+  const { limit, amount, qty, capped } = sizeOrder(sig);
+  if (capped) log(`💰 المبلغ اتقص على القوة الشرائية: ${amount.toFixed(2)}$ (${qty} سهم)`, 'warn');
   // الهدف والوقف من المنصة بس (شريط الهدف/الوقف) — محسوبين من سعر الدخول (سعر الأمر)، ومتجاهلين أرقام المؤشر
   const tp = round(limit * (1 + (C.tpPct || 5) / 100));
   const sl = round(limit * (1 - (C.slPct || 3) / 100));
@@ -1165,7 +1135,7 @@ async function setTradingSession(panel) {
 
 // ---------- بيع من المنصة (زرار "بيع" في محفظتي) ----------
 // confirm=false: يملا التذكرة ويصوّرها من غير إرسال (معاينة) — confirm=true: يبعت الأمر فعلاً
-const setOrder = (orderState, orderMsg) => (orderMsg = formal(orderMsg), Settings.updateOne({ key: 'sahm' }, { $set: { orderState, orderMsg, orderAt: new Date() }, $unset: { command: '' } }).catch(() => {}));
+const setOrder = (orderState, orderMsg) => Settings.updateOne({ key: 'sahm' }, { $set: { orderState, orderMsg, orderAt: new Date() }, $unset: { command: '' } }).catch(() => {});
 async function sellOrder({ symbol, qty, price, confirm }) {
   symbol = String(symbol || '').toUpperCase(); qty = Math.floor(Number(qty)); price = Number(price);
   if (!symbol || !(qty > 0) || !(price > 0)) return setOrder('error', 'بيانات البيع ناقصة');
@@ -1260,7 +1230,7 @@ async function storeOrders(list, mk) {
 
 // ===== تسجيل الدخول من المنصة (رقم الجوال + رمز التحقق) =====
 const setLogin = (loginState, loginMsg) =>
-  Settings.updateOne({ key: 'sahm' }, { $set: { loginState, loginMsg: formal(loginMsg) }, $unset: { command: '' } }).catch(() => {});
+  Settings.updateOne({ key: 'sahm' }, { $set: { loginState, loginMsg }, $unset: { command: '' } }).catch(() => {});
 
 // نافذة الدخول في سهم بتفتح جوه iframe — فبندوّر في كل الإطارات
 async function inFrames(make, timeout = 15000) {
@@ -1607,13 +1577,12 @@ async function handle(sig, Signals) {
   // نفس السهم مسموح أكتر من مرة — حتى لو فيه صفقة مفتوحة عليه
 
   // 💰 فحص الرصيد (من الذاكرة — مش بيأخر التنفيذ)
-  await loadBP();
   const noFunds = fundsProblem(sig);
   if (noFunds) { tg(`💰 <b>رصيد غير كافي — تخطي ${tag}</b>\n${noFunds}`, 'warn'); return skip(`💰 رصيد غير كافي — تخطي ${tag}: ${noFunds}`, 'warn'); }
 
   try {
     const r = await placeBuy(sig);
-    if (r.status === 'sent') { try { const A = bpNow(); if (A) { const src = (BPX && BPX.at === A.at) ? BPX : C.account; src.buyingPower = Math.max(0, Number(src.buyingPower) - r.qty * r.limit); } } catch (_) {} st.trades++; st.symbols.push(sig.symbol); saveState(st); }
+    if (r.status === 'sent') { st.trades++; st.symbols.push(sig.symbol); saveState(st); }
     // حتى لو سهم ردّت برفض بنسجّل المركز "rejected" — لو اتضح إنه اتنفذ، فحص التنفيذ هيفتحه ويراقبه عادي
     if (r.status === 'sent' || r.status === 'rejected') await mongoose.connection.collection('botpositions').insertOne({
       symbol: r.symbol, qty: r.qty, entry: r.limit, tp: r.tp, sl: r.sl, signalId: sig._id,
@@ -1660,7 +1629,6 @@ async function handle(sig, Signals) {
     if (Object.keys(uns).length) { await mongoose.connection.collection('sahmportfolio').updateOne({ key: 'sahm' }, { $unset: uns }); log('🧹 اتمسحت بيانات محفظة مش الحقيقية: ' + Object.keys(uns).join(', ')); }
   } catch (_) {}
   await refreshSettings();
-  log('إصدار النظام: 2026-12-01-C — تحجيم الأمر حسب القوة الشرائية مفعّل');
   console.log(`🚀 Sahm Bot | ${C.dry ? 'وضع التجربة' : 'تنفيذ حقيقي'} | ${C.amount}$ | سعر ${C.minPrice}-${C.maxPrice}`);
   // نبضة كل دقيقة: المنصة بتعرض "البوت متصل"
   working = false;
