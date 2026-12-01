@@ -170,7 +170,6 @@ label.l{font-size:11px;margin-bottom:4px}
 .ch-iv{padding:3px 8px;border-radius:6px;border:1px solid var(--border2);background:var(--bg3);color:var(--muted2);cursor:pointer;font-size:11px}
 .ch-iv.on{color:var(--gold);border-color:var(--gold)}
 </style>
-<script src="/i18n.js"></script><script src="/i18n-dict.js"></script><script src="/pro.js" defer></script>
 </head>
 <body>
 <header>
@@ -575,7 +574,7 @@ async function loadStats(){
 }
 
 const LBL = {'rejected':'<span style="color:var(--red)">⛔ سهم رفضت</span>','sent':'<span style="color:var(--blue)">📨 اتبعت</span>','dry-run':'<span style="color:var(--yellow)">🧪 تجربة</span>','error':'<span style="color:var(--red)">❌ فشل</span>','skipped':'<span style="color:var(--muted2)">↷ تخطي</span>'};
-const PST = {pending:'<span style="color:var(--yellow)">⏳ مستني التنفيذ</span>',unfilled:'<span style="color:var(--red)">⚠️ ما اتنفذش</span>',expired:'<span style="color:var(--muted2)">⌛ انتهى</span>',open:'<span style="color:var(--blue)">🔵 مفتوحة</span>',closing:'<span style="color:var(--yellow)">⏳ بيتباع</span>',closed:'<span style="color:var(--green)">✅ مقفولة</span>',error:'<span style="color:var(--red)">❌ فشل البيع</span>',rejected:'<span style="color:var(--red)">⛔ سهم رفضت</span>'};
+const PST = {pending:'<span style="color:var(--yellow)">⏳ مستني التنفيذ</span>',unfilled:'<span style="color:var(--red)">⚠️ ما اتنفذش</span>',expired:'<span style="color:var(--muted2)">⌛ انتهى</span>',open:'<span style="color:var(--blue)">🔵 مفتوحة</span>',closing:'<span style="color:var(--yellow)">⏳ بيتباع</span>',closed:'<span style="color:var(--green)">✅ مقفولة</span>',error:'<span style="color:var(--red)">❌ فشل البيع</span>',rejected:'<span style="color:var(--red)">⛔ سهم رفضت</span>',merged:'<span style="color:var(--blue)">🔗 اتدمجت في صفقة واحدة</span>'};
 const tm = d => d ? new Date(d).toLocaleTimeString('ar',{hour:'2-digit',minute:'2-digit'}) : '';
 function pnlOf(s){ const p=s.position; if(!p) return null; if(realSold(p)) return p.real.sold.pl; if(unconfirmed(p)) return null; if(p.pnl!=null) return p.pnl; if(p.status==='open'&&p.lastPrice&&p.entry) return (p.lastPrice-p.entry)*p.qty; return null; }
 function realSold(p){ return p&&p.real&&p.real.sold; }
@@ -797,7 +796,7 @@ function anRange(r,btn){
 async function loadAN(){
   loadStrat().catch(()=>{});
   const qs=new URLSearchParams({market:PFM, from:$('anFrom').value||'', to:$('anTo').value||''});
-  const r=await fetch('/api/bot/orders?'+qs,{headers:H}); if(!r.ok) return; const j=await r.json(); window.AN_LAST=j; const S2=j.summary, cur=PFM==='US'?'$':'ر.س';
+  const r=await fetch('/api/bot/orders?'+qs,{headers:H}); if(!r.ok) return; const j=await r.json(); const S2=j.summary, cur=PFM==='US'?'$':'ر.س';
   $('anInfo').textContent = `${PFM==='US'?'🇺🇸 الأمريكي':'🇸🇦 السعودي'} — ${S2.orders} أمر (${S2.executed} منفذ)` + (S2.unknownCost?` — ${S2.unknownCost} بيع تكلفته مش معروفة (مش داخل في الربح)`:'');
   const box=(k,v,c,suf='')=>`<div class="pf-box"><div class="v ${c?cls(v):''}">${v===null||v===undefined?'—':fm(v)}${suf}</div><div class="k">${k}</div></div>`;
   $('anSum').innerHTML = box('صافي الربح/الخسارة المحقق ('+cur+')',S2.realizedPL,true) + box('النسبة على التكلفة',S2.realizedPct,true,'%')
@@ -970,8 +969,7 @@ async function loadMovers(){
     const col={pos:'#22c55e',neg:'#ef4444',neutral:'#eab308',none:'#94a3b8'};
     el.innerHTML=j.top.map(x=>{ const n=x.news; const c=n?col[n.tag]:'#94a3b8';
       const why=n? `<div style="font-size:11px;color:${c};margin-top:2px">${esc(n.label)}${n.strength&&n.tag!=='none'?' · قوة '+'★'.repeat(n.strength)+'☆'.repeat(3-n.strength):''}${n.at?' · منذ '+ago(n.at):''}</div>`+
-        (n.title?`<a href="${esc(n.link||'#')}" target="_blank" rel="noopener" title="${esc(n.title)}" style="display:block;font-size:10.5px;color:var(--muted2);line-height:1.35;text-decoration:none;margin-top:1px">${esc(n.title).slice(0,95)}${n.title.length>95?'…':''}</a>`:'')+
-        ((n.items&&n.items[1])?`<a href="${esc(n.items[1].link||'#')}" target="_blank" rel="noopener" title="${esc(n.items[1].title)}" style="display:block;font-size:10.5px;color:var(--muted2);line-height:1.35;text-decoration:none;margin-top:1px">${({neg:'🔴',gov:'🟠',pos:'🟢',plain:'⚪'})[n.items[1].kind]||'⚪'} ${esc(n.items[1].title).slice(0,90)}${n.items[1].title.length>90?'…':''} · ${ago(n.items[1].at)}</a>`:'') : '<div style="font-size:11px;color:#94a3b8">⚪ الخبر غير متاح</div>';
+        (n.title?`<a href="${esc(n.link||'#')}" target="_blank" rel="noopener" title="${esc(n.title)}" style="display:block;font-size:10.5px;color:var(--muted2);line-height:1.35;text-decoration:none;margin-top:1px">${esc(n.title).slice(0,95)}${n.title.length>95?'…':''}</a>`:'') : '<div style="font-size:11px;color:#94a3b8">⚪ الخبر غير متاح</div>';
       return `<div style="border-top:1px solid var(--border2);padding:6px 0">
         <div style="display:flex;align-items:center;gap:6px;direction:ltr;flex-wrap:wrap"><b style="font-family:var(--mono)">${esc(x.symbol)}</b><span class="m" style="font-size:12px">$${(+x.price).toFixed(x.price<1?4:2)}</span><span class="up m" style="font-size:12px">+${(+x.pct).toFixed(1)}%</span>
         <a href="https://www.tradingview.com/chart/?symbol=${esc(x.tv||x.symbol)}" target="_blank" rel="noopener" style="font-size:11px;text-decoration:none" title="شارت">📊</a>
