@@ -537,7 +537,7 @@ function renderStatus(){
 
 async function load(form){
   const r = await fetch('/api/bot/settings',{headers:H});
-  if (r.status===401) return location.href='/login.html';
+  if (r.status===401) { localStorage.clear(); return location.href='/login.html'; }
   if (r.status===403) { document.querySelector('.wrap').innerHTML='<p style="padding:30px">الصفحة دي للأدمن بس</p>'; return; }
   S = await r.json(); renderStatus(); if (form) fillForm();
 }

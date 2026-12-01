@@ -67,7 +67,8 @@ for (let i = 0; i < 30; i++) {
 
 // Check if already logged in
 const token = localStorage.getItem('mm_token');
-if (token) window.location.href = '/';
+// نتأكد إن الجلسة لسه صالحة قبل التحويل — من غير كده بتحصل حلقة: الصفحة تفتح وتقفل لوحدها
+if (token) fetch('/api/me',{headers:{'x-auth-token':token}}).then(r=>{ if(r.ok) window.location.href = localStorage.getItem('mm_role')==='admin' ? '/bot' : '/'; else localStorage.clear(); }).catch(()=>{});
 
 async function login() {
   const username = document.getElementById('username').value.trim();
