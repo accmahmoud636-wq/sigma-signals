@@ -170,6 +170,7 @@ label.l{font-size:11px;margin-bottom:4px}
 .ch-iv{padding:3px 8px;border-radius:6px;border:1px solid var(--border2);background:var(--bg3);color:var(--muted2);cursor:pointer;font-size:11px}
 .ch-iv.on{color:var(--gold);border-color:var(--gold)}
 </style>
+<script src="/i18n.js"></script><script src="/i18n-dict.js"></script><script src="/pro.js" defer></script>
 </head>
 <body>
 <header>
@@ -796,7 +797,7 @@ function anRange(r,btn){
 async function loadAN(){
   loadStrat().catch(()=>{});
   const qs=new URLSearchParams({market:PFM, from:$('anFrom').value||'', to:$('anTo').value||''});
-  const r=await fetch('/api/bot/orders?'+qs,{headers:H}); if(!r.ok) return; const j=await r.json(); const S2=j.summary, cur=PFM==='US'?'$':'ر.س';
+  const r=await fetch('/api/bot/orders?'+qs,{headers:H}); if(!r.ok) return; const j=await r.json(); window.AN_LAST=j; const S2=j.summary, cur=PFM==='US'?'$':'ر.س';
   $('anInfo').textContent = `${PFM==='US'?'🇺🇸 الأمريكي':'🇸🇦 السعودي'} — ${S2.orders} أمر (${S2.executed} منفذ)` + (S2.unknownCost?` — ${S2.unknownCost} بيع تكلفته مش معروفة (مش داخل في الربح)`:'');
   const box=(k,v,c,suf='')=>`<div class="pf-box"><div class="v ${c?cls(v):''}">${v===null||v===undefined?'—':fm(v)}${suf}</div><div class="k">${k}</div></div>`;
   $('anSum').innerHTML = box('صافي الربح/الخسارة المحقق ('+cur+')',S2.realizedPL,true) + box('النسبة على التكلفة',S2.realizedPct,true,'%')
