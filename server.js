@@ -1147,10 +1147,10 @@ app.post('/api/bot/sahm-otp', auth, adminOnly, async (req, res) => {
 app.post('/api/bot/sell', auth, adminOnly, async (req, res) => {
   try {
     const symbol = String(req.body.symbol || '').toUpperCase().replace(/[^A-Z0-9.\-]/g, '').slice(0, 12);
-    const qty = Math.floor(Number(req.body.qty)), price = Number(req.body.price), confirm = req.body.confirm === true;
+    const qty = Math.floor(Number(req.body.qty)), price = Number(req.body.price), confirm = req.body.confirm === true, market = req.body.market === true;
     if (!symbol || !(qty > 0) || !(price > 0)) return res.status(400).json({ error: 'الرمز والكمية والسعر مطلوبين' });
     const s = await BotSettings.findOneAndUpdate({ key: 'sahm' }, { $set: {
-      command: { id: Date.now().toString(36), type: 'sell', symbol, qty, price, confirm, at: new Date() },
+      command: { id: Date.now().toString(36), type: 'sell', symbol, qty, price, market, confirm, at: new Date() },
       orderState: 'sending', orderMsg: (confirm ? 'جاري إرسال أمر البيع للبوت...' : 'جاري تجهيز المعاينة...'), orderAt: new Date()
     } }, { upsert: true, new: true });
     res.json(maskSettings(s));
