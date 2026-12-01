@@ -866,6 +866,20 @@ async function priceField(panel) {
 }
 
 // ---------- حجم الأمر (سعر الليمت + المبلغ + الكمية) ----------
+// أحدث قراءة للقوة الشرائية: من قراءة صفحة المحافظ أو من بيانات المحفظة المحفوظة (تتحدث من ردود سهم نفسها)
+let BPX = null;
+async function loadBP() {
+  try {
+    const pf = await mongoose.connection.collection('sahmportfolio').findOne({ key: 'sahm' }, { projection: { 'US.queryAllAsset': 1, 'US.at': 1, 'US.fund': 1 } });
+    const u = pf && pf.US; const v = u && u.queryAllAsset && u.queryAllAsset.security && Number(u.queryAllAsset.security.buyingPower);
+    if (u && isFinite(v) && u.at && (!C.fundAccount || !u.fund || String(u.fund) === String(C.fundAccount))) BPX = { buyingPower: v, at: u.at, currency: 'USD' };
+  } catch (_) {}
+}
+function bpNow() {
+  const c = [C.account, BPX].filter((a) => a && a.currency === 'USD' && a.buyingPower != null && isFinite(a.buyingPower) && a.at && Date.now() - new Date(a.at).getTime() <= 3 * 3600 * 1000);
+  c.sort((x, y) => new Date(y.at) - new Date(x.at));
+  return c[0] || null;
+}
 function sizeOrder(sig, quiet) {
   const limit = round(sig.price * (1 + C.offsetPct / 100));
   let amount = C.amount;
@@ -875,8 +889,8 @@ function sizeOrder(sig, quiet) {
     else if (!quiet) log(`نسبة من المحفظة: قيمة الحساب بالدولار مش معروفة — استخدام المبلغ الثابت ${C.amount}$`, 'warn');
   }
   // تقليص المبلغ ليتناسب مع القوة الشرائية المتاحة (قراءة حديثة فقط) — هامش 2% للعمولة والانزلاق
-  const A = C.account; let capped = false;
-  if (A && A.currency === 'USD' && A.buyingPower != null && isFinite(A.buyingPower) && A.at && Date.now() - new Date(A.at).getTime() <= 3 * 3600 * 1000) {
+  const A = bpNow(); let capped = false;
+  if (A) {
     const room = Math.max(0, Number(A.buyingPower) * 0.98);
     if (amount > room) { amount = room; capped = true; }
   }
@@ -888,9 +902,8 @@ function sizeOrder(sig, quiet) {
 // فحص الرصيد قبل الشراء — من آخر قراءة للقوة الشرائية (بتتحدث كل دقيقة، من غير ما نكلم سهم)
 // بيرجّع رسالة لو الرصيد واضح إنه مش كفاية، و null لو كفاية أو لو الرصيد مش معروف (ساعتها الأمر بيتبعت عادي)
 function fundsProblem(sig) {
-  const a = C.account;
-  if (!a || a.currency !== 'USD' || a.buyingPower == null || !isFinite(a.buyingPower)) return null;
-  if (!a.at || Date.now() - new Date(a.at).getTime() > 3 * 3600 * 1000) return null; // قراءة قديمة — ما نوقفش عليها
+  const a = bpNow();
+  if (!a) return null;
   const { limit, qty } = sizeOrder(sig, true);
   const cost = Math.max(qty, 1) * limit;
   if (qty >= 1 && cost <= a.buyingPower) return null;
@@ -912,6 +925,7 @@ function orderRejection(reply) {
 // ---------- تنفيذ أمر شراء ----------
 async function placeBuy(sig) {
   const symbol = sig.symbol.toUpperCase();
+  if (!BPX) await loadBP();
   const { limit, amount, qty } = sizeOrder(sig);
   // الهدف والوقف من المنصة بس (شريط الهدف/الوقف) — محسوبين من سعر الدخول (سعر الأمر)، ومتجاهلين أرقام المؤشر
   const tp = round(limit * (1 + (C.tpPct || 5) / 100));
@@ -1593,12 +1607,13 @@ async function handle(sig, Signals) {
   // نفس السهم مسموح أكتر من مرة — حتى لو فيه صفقة مفتوحة عليه
 
   // 💰 فحص الرصيد (من الذاكرة — مش بيأخر التنفيذ)
+  await loadBP();
   const noFunds = fundsProblem(sig);
   if (noFunds) { tg(`💰 <b>رصيد غير كافي — تخطي ${tag}</b>\n${noFunds}`, 'warn'); return skip(`💰 رصيد غير كافي — تخطي ${tag}: ${noFunds}`, 'warn'); }
 
   try {
     const r = await placeBuy(sig);
-    if (r.status === 'sent') { st.trades++; st.symbols.push(sig.symbol); saveState(st); }
+    if (r.status === 'sent') { try { const A = bpNow(); if (A) { const src = (BPX && BPX.at === A.at) ? BPX : C.account; src.buyingPower = Math.max(0, Number(src.buyingPower) - r.qty * r.limit); } } catch (_) {} st.trades++; st.symbols.push(sig.symbol); saveState(st); }
     // حتى لو سهم ردّت برفض بنسجّل المركز "rejected" — لو اتضح إنه اتنفذ، فحص التنفيذ هيفتحه ويراقبه عادي
     if (r.status === 'sent' || r.status === 'rejected') await mongoose.connection.collection('botpositions').insertOne({
       symbol: r.symbol, qty: r.qty, entry: r.limit, tp: r.tp, sl: r.sl, signalId: sig._id,
@@ -1645,7 +1660,7 @@ async function handle(sig, Signals) {
     if (Object.keys(uns).length) { await mongoose.connection.collection('sahmportfolio').updateOne({ key: 'sahm' }, { $unset: uns }); log('🧹 اتمسحت بيانات محفظة مش الحقيقية: ' + Object.keys(uns).join(', ')); }
   } catch (_) {}
   await refreshSettings();
-  log('إصدار النظام: 2026-12-01-B — تحجيم الأمر حسب القوة الشرائية مفعّل');
+  log('إصدار النظام: 2026-12-01-C — تحجيم الأمر حسب القوة الشرائية مفعّل');
   console.log(`🚀 Sahm Bot | ${C.dry ? 'وضع التجربة' : 'تنفيذ حقيقي'} | ${C.amount}$ | سعر ${C.minPrice}-${C.maxPrice}`);
   // نبضة كل دقيقة: المنصة بتعرض "البوت متصل"
   working = false;
