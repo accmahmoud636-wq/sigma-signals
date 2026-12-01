@@ -421,12 +421,11 @@ async function sellNow(symbol, qty, price) {
   const panel = await freshTicketWithSymbol(symbol);
   await setSide(panel, 'بيع');
   await setTradingSession(panel);
-  let mkt = false;
-  if (C.market === 'SA' || usSession() === 'regular') mkt = await pickIn(panel, 1, /السوق/).catch(() => false);
-  if (!mkt) {
-    await pickIn(panel, 1, /المحدد/).catch(() => {});
-    await (await priceField(panel)).fill(String(round(price * 0.98)));
-  }
+  // اختيار "السوق" في تذكرة سهم كان بيمنع وصول الأمر — فبنبيع محدد تحت آخر سعر لحظي بـ 2%:
+  // أمر بيع محدد تحت السعر الحالي بيتنفذ فوراً بأحسن سعر طلب (يعني بسعر السوق)، مش بسعر الليمت
+  const mkt = false;
+  await pickIn(panel, 1, /المحدد/).catch(() => {});
+  await (await priceField(panel)).fill(String(round(price * 0.98)));
   await (await qtyField(panel)).fill(String(qty));
   if (await isDemo()) throw new Error('الصفحة على التداول التجريبي — البيع اتلغى');
   await assertRealFund(panel);
@@ -443,9 +442,9 @@ async function sellNow(symbol, qty, price) {
     await submitOrder((await ticketPanel()) || panel, 'بيع');
     await confirmOrder();
   }
-  if (!(await verifySent(symbol))) throw new Error('ضغطت إرسال البيع بس مفيش طلب وصل لسهم');
+  if (!(await verifySent(symbol))) throw new Error('ضغطت إرسال البيع بس مفيش طلب وصل لسهم' + (lastTicketWhy ? ' — سهم بتقول: ' + lastTicketWhy : ''));
   { const rej = orderRejection(lastOrderReply); if (rej) throw new Error('سهم رفضت أمر البيع: ' + rej); }
-  log(`⚡ بيع ${mkt ? 'بسعر السوق' : 'محدد @ ' + round(price * 0.98)} ${qty} ${symbol} (آخر سعر ${price}) — اتبعت بعد ${((Date.now() - t0) / 1000).toFixed(1)} ث`);
+  log(`⚡ بيع بسعر السوق (محدد @ ${round(price * 0.98)}) ${qty} ${symbol} (آخر سعر ${price}) — اتبعت بعد ${((Date.now() - t0) / 1000).toFixed(1)} ث`);
   pushShot(`بعد بيع ${qty} ${symbol}`).catch(() => {});
   // نرجّع التذكرة جاهزة للشراء (محدد + شراء)
   (async () => { await pickIn(panel, 1, /المحدد/).catch(() => {}); await setSide(panel, 'شراء').catch(() => {}); })();
@@ -693,13 +692,13 @@ async function monitorPositions() {
         const before = Number(h.currentAmount != null ? h.currentAmount : have) || have;
         const so = await sellNow(p.symbol, p.qty, px), mkt = so.mkt; px = so.price || px;
         // الأمر اتبعت بس — مش معناه إنه اتباع. الصفقة بتتقفل لما السهم يخرج فعلاً من المحفظة (checkPending)
-        await col.updateOne({ _id: p._id }, { $set: { status: 'selling', sellSentAt: new Date(), sellQty: p.qty, holdBefore: before, exitPrice: px, sellLimit: mkt ? 'السوق' : round(px * 0.98), orderType: mkt ? 'market' : 'limit', sellWarned: false } });
-        tg(`📨 <b>أمر بيع ${p.symbol} اتبعت لسهم</b> — ${reason}\nكمية ${p.qty} | ${mkt ? 'بسعر السوق' : 'محدد ' + round(px * 0.98)} (آخر سعر ${px})\n⏳ مستني التنفيذ — هبعتلك ✅ أول ما يتباع فعلاً`);
+        await col.updateOne({ _id: p._id }, { $set: { status: 'selling', sellSentAt: new Date(), sellQty: p.qty, holdBefore: before, exitPrice: px, sellLimit: round(px * 0.98), orderType: mkt ? 'market' : 'limit', sellWarned: false } });
+        tg(`📨 <b>أمر بيع ${p.symbol} اتبعت لسهم</b> — ${reason}\nكمية ${p.qty} | بسعر السوق (محدد ${round(px * 0.98)} تحت آخر سعر ${px})\n⏳ مستني التنفيذ — هبعتلك ✅ أول ما يتباع فعلاً`);
         setTimeout(() => { if (!working) refreshPortfolio().catch(() => {}); }, 8000);
       } catch (e) {
         const tries = (p.tries || 0) + 1;
         await col.updateOne({ _id: p._id }, { $set: { status: tries >= 3 ? 'error' : 'open', tries } });
-        tg(`❌ فشل البيع التلقائي ${p.symbol} (محاولة ${tries}/3): ${String(e.message).split('\n')[0].slice(0, 120)}` + (tries >= 3 ? '\n⚠️ بيعه بإيدك من المنصة أو من سهم' : ' — هيحاول تاني'), 'error');
+        tg(`❌ فشل البيع التلقائي ${p.symbol} (محاولة ${tries}/3): ${String(e.message).split('\n')[0].slice(0, 300)}` + (tries >= 3 ? '\n⚠️ بيعه بإيدك من المنصة أو من سهم' : ' — هيحاول تاني'), 'error');
         await pushShot('خطأ في البيع التلقائي ' + p.symbol);
         // نبدأ المحاولة الجاية من صفحة نضيفة
         await page.reload({ waitUntil: 'domcontentloaded' }).catch(() => {});
@@ -799,10 +798,18 @@ async function submitOrder(panel, side) {
 async function verifySent(symbol) {
   const t0 = Date.now();
   while (Date.now() - t0 < 8000) { if (lastOrderReply) return true; await sleep(250); }
-  log(`⚠️ ${symbol}: مفيش أي طلب وصل لسهم بعد الضغط على الإرسال — الأمر ما اتبعتش`, 'warn');
+  // نقرا رسالة سهم اللي ظاهرة (خطأ في الكمية / السعر / قفل التداول ...) عشان نعرف السبب الحقيقي
+  lastTicketWhy = await page.evaluate(() => {
+    const vis = (e) => e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden';
+    const sel = '.n-form-item-feedback, .n-message, .n-notification, .n-dialog, .n-modal, [class*=feedback], [class*=error], [class*=toast], [class*=tip], [role=alert], [role=dialog]';
+    const t = [...document.querySelectorAll(sel)].filter(vis).map((e) => e.innerText.replace(/\s+/g, ' ').trim()).filter((x) => x && x.length < 200);
+    return [...new Set(t)].slice(0, 4).join(' | ');
+  }).catch(() => '');
+  log(`⚠️ ${symbol}: مفيش أي طلب وصل لسهم بعد الضغط على الإرسال — الأمر ما اتبعتش` + (lastTicketWhy ? ` — سهم بتقول: ${lastTicketWhy}` : ''), 'warn');
   await pushShot('الأمر ما اتبعتش ' + symbol);
   return false;
 }
+let lastTicketWhy = '';
 // Unlock Sahm's trading lock once per session so orders don't stop for the password
 let unlockTriedAt = 0;
 async function unlockTrading() {
@@ -1223,14 +1230,11 @@ async function sellOrder({ symbol, qty, price, confirm, market }) {
     await pickIn(sp, 0, lastFund ? new RegExp(lastFund) : /الهامش|الرئيسية/).catch(() => {});
     await setSide(sp, 'بيع');
     // بسعر السوق: أمر "السوق" في الجلسة الرسمية — وبرّاها محدد تحت آخر سعر بـ 2% (بيتنفذ فوراً)
-    let mkt = false;
-    if (market) { await setTradingSession(sp).catch(() => {}); if (C.market === 'SA' || usSession() === 'regular') mkt = await pickIn(sp, 1, /السوق/).catch(() => false); }
-    if (!mkt) {
-      await pickIn(sp, 1, /المحدد/).catch(() => {});
-      if (market) price = round(price * 0.98);
-      await (await priceField(sp)).fill(String(price));
-    }
-    const how = mkt ? 'بسعر السوق' : 'بسعر ' + price;
+    const mkt = false;
+    if (market) { await setTradingSession(sp).catch(() => {}); price = round(price * 0.98); }
+    await pickIn(sp, 1, /المحدد/).catch(() => {});
+    await (await priceField(sp)).fill(String(price));
+    const how = market ? `بسعر السوق (محدد ${price} تحت آخر سعر)` : 'بسعر ' + price;
     await (await qtyField(sp)).fill(String(qty));
     await sleep(800);
     const ticket = (await page.locator('body').innerText().catch(() => '')).replace(/\s+/g, ' ');
@@ -1252,7 +1256,7 @@ async function sellOrder({ symbol, qty, price, confirm, market }) {
       await submitOrder((await ticketPanel()) || sp, 'بيع');
       await confirmOrder();
     }
-    if (!(await verifySent(symbol))) throw new Error('ضغطت إرسال البيع بس مفيش طلب وصل لسهم');
+    if (!(await verifySent(symbol))) throw new Error('ضغطت إرسال البيع بس مفيش طلب وصل لسهم' + (lastTicketWhy ? ' — سهم بتقول: ' + lastTicketWhy : ''));
     const rej = orderRejection(lastOrderReply);
     if (rej) throw new Error('سهم رفضت الأمر: ' + rej);
     await pushShot(`بعد إرسال بيع ${qty} ${symbol}`);
