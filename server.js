@@ -1530,6 +1530,33 @@ app.get('/api/bot/movers', auth, adminOnly, async (req, res) => {
   } catch (e) { res.status(502).json({ error: 'مصدر الأسهم ما ردّش: ' + e.message }); }
 });
 
+// ⚡ انفجرت الآن: أسهم طلعت جامد في آخر 5–15 دقيقة بفوليوم عالي (مش أكتر الأسهم صعوداً في اليوم)
+let _spCache = null;
+app.get('/api/bot/spikes', auth, adminOnly, async (req, res) => {
+  try {
+    if (_spCache && Date.now() - _spCache.at < 4000) return res.json(_spCache.data);   // لايف: فحص جديد كل 4 ثواني بالكتير
+    const j = await tvScan({
+      filter: [
+        { left: 'type', operation: 'equal', right: 'stock' },
+        { left: 'exchange', operation: 'in_range', right: ['NASDAQ', 'NYSE', 'AMEX'] },
+        { left: 'close', operation: 'in_range', right: [0.5, 30] },
+        { left: 'volume', operation: 'greater', right: 300000 },
+        { left: 'relative_volume_10d_calc', operation: 'greater', right: 2 },
+        { left: 'change|15', operation: 'greater', right: 6 }
+      ],
+      options: { lang: 'en' }, markets: ['america'], symbols: { query: { types: [] }, tickers: [] },
+      columns: ['name', 'description', 'close', 'change', 'change|5', 'change|15', 'relative_volume_10d_calc', 'volume'],
+      sort: { sortBy: 'change|15', sortOrder: 'desc' }, range: [0, 10]
+    });
+    const top = (j.data || []).map((x) => ({ symbol: x.d[0], tv: x.s, name: x.d[1], price: x.d[2], day: x.d[3], m5: x.d[4], m15: x.d[5], rvol: x.d[6], volume: x.d[7] }))
+      .filter((x) => x.symbol && x.m15 < 500);   // نستبعد أرقام غلط (سهم بدون تداول قبل كده)
+    await Promise.all(top.slice(0, 6).map(async (t) => { t.news = await newsFor(t.tv || t.symbol).catch(() => null); }));
+    const data = { at: new Date(), top };
+    _spCache = { at: Date.now(), data };
+    res.json(data);
+  } catch (e) { res.status(502).json({ error: 'مصدر الأسهم ما ردّش: ' + e.message }); }
+});
+
 // تقارير الأداء: الصفقات اللي اتنفذت فعلاً في سهم بس (مش كل الإشارات)
 app.get('/api/bot/executed', auth, adminOnly, async (req, res) => {
   try {
