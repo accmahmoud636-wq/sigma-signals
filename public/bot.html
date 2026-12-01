@@ -748,9 +748,11 @@ function sellOpen(sym,qty,last){
   let m=document.getElementById('sellModal');
   if(!m){ m=document.createElement('div'); m.id='sellModal'; m.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.8);z-index:9998;display:flex;align-items:center;justify-content:center;padding:14px'; document.body.appendChild(m); }
   m.innerHTML=`<div class="card" style="width:min(560px,96vw);max-height:94vh;overflow:auto">
-    <h2>🔴 بيع ${sym} <span class="hint" style="margin-right:auto;font-weight:400">أمر محدد (Limit)</span></h2>
+    <h2>🔴 بيع ${sym}</h2>
+    <div class="tabs" style="margin-bottom:10px"><div class="tab on" id="slMk" onclick="slType(true)">⚡ بسعر السوق</div><div class="tab" id="slLm" onclick="slType(false)">محدد (Limit)</div></div>
     <div class="two field"><div><label class="l">الكمية (عندك ${qty})</label><input class="inp" id="slQty" type="number" min="1" max="${qty}" value="${qty}"></div>
-    <div><label class="l">سعر البيع $ (آخر سعر ${last})</label><input class="inp" id="slPrice" type="number" step="0.0001" value="${last}"></div></div>
+    <div id="slPriceBox" style="display:none"><label class="l">سعر البيع $ (آخر سعر ${last})</label><input class="inp" id="slPrice" type="number" step="0.0001" value="${last}"></div></div>
+    <div class="hint" id="slMkHint">بيتنفذ على طول بالسعر الحالي. برّه الجلسة الرسمية سهم ما بتقبلش أمر سوق، فالبوت بيبعته محدد تحت آخر سعر بـ 2% عشان يتنفذ فوراً.</div>
     <div class="hint" id="slTot"></div>
     <div class="hint" id="slMsg" style="margin:8px 0;color:var(--yellow)">الخطوة 1: اضغط "معاينة" — البوت هيملا أمر البيع في سهم ويصوّره من غير ما يبعته.</div>
     <img id="slImg" style="width:100%;display:none;border:1px solid var(--border2);border-radius:8px;margin-bottom:8px">
@@ -771,13 +773,15 @@ async function watchGo(){
   toast(j.msg||'🎯 اتسجّل'); const m=document.getElementById('sellModal'); if(m) m.remove();
   loadPositions(); chSym=SELL.sym; try{ mtab('trade'); }catch(_){}
 }
+let SL_MKT=true;
+function slType(m){ SL_MKT=m; $('slMk').classList.toggle('on',m); $('slLm').classList.toggle('on',!m); $('slPriceBox').style.display=m?'none':'block'; $('slMkHint').style.display=m?'block':'none'; $('slConf').disabled=true; $('slConf').style.opacity=.4; }
 async function sellGo(confirmIt){
-  const qty=Math.floor(num($('slQty').value)), price=num($('slPrice').value);
+  const qty=Math.floor(num($('slQty').value)), price=num($('slPrice').value), market=SL_MKT;
   if(!(qty>0)||qty>SELL.max) return toast('⚠️ الكمية لازم تكون بين 1 و '+SELL.max);
   if(!(price>0)) return toast('⚠️ اكتب سعر البيع');
-  if(confirmIt && !confirm(`تأكيد نهائي: بيع ${qty} سهم ${SELL.sym} بسعر ${price}$ على سهم (فلوس حقيقية)؟`)) return;
+  if(confirmIt && !confirm(`تأكيد نهائي: بيع ${qty} سهم ${SELL.sym} ${market?'بسعر السوق':'بسعر '+price+'$'} على سهم (فلوس حقيقية)؟`)) return;
   $('slPrev').disabled=$('slConf').disabled=true;
-  const r=await fetch('/api/bot/sell',{method:'POST',headers:H,body:JSON.stringify({symbol:SELL.sym,qty,price,confirm:confirmIt})});
+  const r=await fetch('/api/bot/sell',{method:'POST',headers:H,body:JSON.stringify({symbol:SELL.sym,qty,price,market,confirm:confirmIt})});
   const j=await r.json(); if(!r.ok){ $('slPrev').disabled=false; return toast('❌ '+(j.error||'فشل')); }
   $('slMsg').textContent=j.orderMsg; $('slMsg').style.color='var(--yellow)';
   for(let i=0;i<60;i++){
