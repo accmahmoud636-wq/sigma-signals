@@ -450,7 +450,58 @@ async function holdsOf(mkt) {
   const l = pf && pf[mkt] && pf[mkt].queryHoldsList && pf[mkt].queryHoldsList.holdsList;
   return Array.isArray(l) ? l : null;
 }
+// أوامر البيع اللي اتبعت: بنتأكد من المحفظة الحقيقية إنها اتنفذت فعلاً قبل ما نقول "اتباع"
+async function pfAt(mkt) {
+  const pf = await mongoose.connection.collection('sahmportfolio').findOne({ key: 'sahm' }, { projection: { [`${mkt}.at`]: 1 } });
+  return pf && pf[mkt] && pf[mkt].at ? new Date(pf[mkt].at).getTime() : 0;
+}
+async function checkSelling(col) {
+  // 1) صفقات اتقفلت آخر 24 ساعة على إنها "اتباعت" بس السهم لسه في المحفظة (الخلل القديم) — نرجّعها للمتابعة
+  const since = new Date(Date.now() - 24 * 3600 * 1000);
+  const wrong = await col.find({ status: 'closed', exitPrice: { $ne: null }, dry: { $ne: true }, closedAt: { $gte: since }, recheckedSell: { $ne: true } }).toArray();
+  for (const p of wrong) {
+    const holds = await holdsOf(p.market); if (!holds) continue;
+    if ((await pfAt(p.market)) < new Date(p.closedAt).getTime() + 30000) continue; // بيانات المحفظة لازم تكون أحدث من البيع
+    await col.updateOne({ _id: p._id }, { $set: { recheckedSell: true } });
+    const busy = await col.countDocuments({ symbol: p.symbol, market: p.market, status: { $in: ['open', 'closing', 'selling'] } });
+    const h = holds.find((x) => String(x.stockCode).toUpperCase() === p.symbol);
+    const cur = h ? Number(h.currentAmount || 0) : 0;
+    if (busy || cur < (Number(p.qty) || 1)) continue;
+    const avail = Number(h.enableAmount != null ? h.enableAmount : cur);
+    await col.updateOne({ _id: p._id }, { $set: avail > 0 ? { status: 'open', tries: 0 } : { status: 'selling', sellSentAt: p.closedAt, sellQty: p.qty, holdBefore: cur, sellWarned: false },
+                                         $unset: { closedAt: '', pnl: '', pct: '' } });
+    tgButtons(`⚠️ <b>${p.symbol}: البيع ما اتنفذش في سهم</b> — السهم لسه معاك (${cur} سهم)\n` + (avail > 0 ? 'رجعت أتابعه بالهدف والوقف' : 'أمر البيع لسه معلق في سهم — هبلغك لما يتنفذ'), posButtons(p._id));
+  }
+  // 2) أوامر بيع مستنية التنفيذ
+  const list = await col.find({ status: 'selling' }).toArray();
+  for (const p of list) {
+    const holds = await holdsOf(p.market); if (!holds) continue;
+    const sentAt = new Date(p.sellSentAt || Date.now()).getTime();
+    if ((await pfAt(p.market)) < sentAt + 5000) continue; // لسه مفيش قراءة للمحفظة بعد البيع
+    const h = holds.find((x) => String(x.stockCode).toUpperCase() === p.symbol);
+    const cur = h ? Number(h.currentAmount || 0) : 0;
+    const avail = h ? Number(h.enableAmount != null ? h.enableAmount : cur) : 0;
+    const left = Math.max(0, (Number(p.holdBefore) || Number(p.sellQty)) - Number(p.sellQty));
+    const mins = (Date.now() - sentAt) / 60000;
+    if (cur <= left) {
+      const px = Number(p.exitPrice) || Number(p.lastPrice) || Number(p.entry);
+      const pnl = (px - p.entry) * p.sellQty + (Number(p.halfPnl) || 0), pct = ((px - p.entry) / p.entry) * 100;
+      await col.updateOne({ _id: p._id }, { $set: { status: 'closed', closedAt: new Date(), pnl, pct } });
+      const r = p.reason || '';
+      tg(`${r === '🛑 الوقف' ? '🛑' : r.startsWith('📈') ? '📈' : '✅'} <b>اتباع فعلاً: ${p.symbol}</b> — ${r}\nكمية ${p.sellQty} | دخول ${p.entry} → خروج ~${px}\n${pnl >= 0 ? '🟢' : '🔴'} ${pnl.toFixed(2)}$ (${pct.toFixed(2)}%) تقريبي قبل العمولة`);
+    } else if (avail >= Number(p.sellQty) && mins > 2) {
+      // الأسهم مش محجوزة لأمر بيع = الأمر اترفض أو اتلغى في سهم → نرجع نتابعها
+      await col.updateOne({ _id: p._id }, { $set: { status: 'open', tries: (p.tries || 0) + 1 }, $unset: { sellSentAt: '' } });
+      tgButtons(`⚠️ <b>${p.symbol}: أمر البيع اتلغى أو اترفض في سهم</b> — السهم لسه معاك (${cur} سهم)\nرجعت أتابعه بالهدف والوقف`, posButtons(p._id), 'warn');
+    } else if (mins > 3 && !p.sellWarned) {
+      await col.updateOne({ _id: p._id }, { $set: { sellWarned: true } });
+      tgButtons(`⏳ <b>${p.symbol}: أمر البيع لسه ما اتنفذش</b> (${Math.round(mins)} د)\nالأمر معلق في سهم بسعر ${p.sellLimit || '—'} — غالباً السعر نزل تحته.\nالغيه من سهم ← الأوامر وبيع من المنصة بسعر السوق`, posButtons(p._id), 'warn');
+    }
+  }
+}
+
 async function checkPending(col) {
+  await checkSelling(col).catch((e) => log('checkSelling: ' + e.message, 'warn'));
   const pend = await col.find({ status: { $in: ['pending', 'unfilled', 'rejected'] } }).sort({ openedAt: -1 }).toArray();
   // الكمية اللي في المحفظة بتتوزع على الأوامر — نفس السهم ممكن يكون ليه كذا أمر قديم ما اتنفذش،
   // فمش كل أمر معلّق على نفس الرمز يتحسب "اتنفذ" لمجرد إن السهم ظهر في المحفظة
@@ -460,7 +511,7 @@ async function checkPending(col) {
     if (freeBy[k] == null) {
       const h = holds.find((x) => String(x.stockCode).toUpperCase() === sym);
       const have = h ? Number(h.currentAmount || h.enableAmount || 0) : 0;
-      const open = await col.find({ symbol: sym, market: mkt, status: { $in: ['open', 'closing'] } }).toArray();
+      const open = await col.find({ symbol: sym, market: mkt, status: { $in: ['open', 'closing', 'selling'] } }).toArray();
       freeBy[k] = have - open.reduce((a, o) => a + (Number(o.qty) || 0), 0);
     }
     return k;
@@ -630,10 +681,12 @@ async function monitorPositions() {
           tgButtons(`✂️ <b>اتباع نص ${p.symbol}</b> — ${sq} سهم @ ~${px} (${hp >= 0 ? '+' : ''}${hp.toFixed(2)}$)\nفاضل ${rest} سهم والبوت لسه متابعهم`, posButtons(p._id));
           return;
         }
+        const before = Number(h.currentAmount != null ? h.currentAmount : have) || have;
         const mkt = await sellNow(p.symbol, p.qty, px);
-        const pnl = (px - p.entry) * p.qty + (Number(p.halfPnl) || 0), pct = ((px - p.entry) / p.entry) * 100;
-        await col.updateOne({ _id: p._id }, { $set: { status: 'closed', exitPrice: px, closedAt: new Date(), pnl, pct, orderType: mkt ? 'market' : 'limit' } });
-        tg(`${reason === '🛑 الوقف' ? '🛑' : reason.startsWith('📈') ? '📈' : '🎯'} <b>اتباع ${p.symbol}</b> — ${reason}\nكمية ${p.qty} | دخول ${p.entry} → خروج ~${px}\n${pnl >= 0 ? '🟢' : '🔴'} ${pnl.toFixed(2)}$ (${pct.toFixed(2)}%) تقريبي قبل العمولة`);
+        // الأمر اتبعت بس — مش معناه إنه اتباع. الصفقة بتتقفل لما السهم يخرج فعلاً من المحفظة (checkPending)
+        await col.updateOne({ _id: p._id }, { $set: { status: 'selling', sellSentAt: new Date(), sellQty: p.qty, holdBefore: before, exitPrice: px, sellLimit: round(px * 0.99), orderType: mkt ? 'market' : 'limit', sellWarned: false } });
+        tg(`📨 <b>أمر بيع ${p.symbol} اتبعت لسهم</b> — ${reason}\nكمية ${p.qty} | محدد ${round(px * 0.99)}\n⏳ مستني التنفيذ — هبعتلك ✅ أول ما يتباع فعلاً`);
+        setTimeout(() => { if (!working) refreshPortfolio().catch(() => {}); }, 8000);
       } catch (e) {
         const tries = (p.tries || 0) + 1;
         await col.updateOne({ _id: p._id }, { $set: { status: tries >= 3 ? 'error' : 'open', tries } });
@@ -1515,13 +1568,12 @@ async function checkCommands() {
 }
 
 // ربح/خسارة اليوم التقديري من صفقات البوت المنفذة (بأسعار المنصة)
-async function todayPnl(Signals) {
-  const d = new Date(); d.setHours(0, 0, 0, 0);
-  const list = await Signals.find({ 'tradeResult.broker': 'sahm', 'tradeResult.status': 'sent', 'tradeResult.at': { $gte: d } }).toArray();
-  return list.reduce((sum, s) => {
-    const t = s.tradeResult, exit = s.status === 'open' ? s.currentPrice : s.closePrice;
-    return sum + (exit && t.qty ? t.qty * (exit - t.limit) : 0);
-  }, 0);
+async function todayPnl() {
+  // المحقق فعلاً من صفقات البوت اللي اتقفلت النهارده (بتوقيت نيويورك) — مش من أسعار الإشارات
+  const ny = (d) => new Date(d).toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+  const today = ny(Date.now()), since = new Date(Date.now() - 36 * 3600 * 1000);
+  const list = await mongoose.connection.collection('botpositions').find({ status: 'closed', dry: { $ne: true }, closedAt: { $gte: since } }).project({ pnl: 1, closedAt: 1 }).toArray();
+  return list.reduce((sum, p) => sum + (ny(p.closedAt) === today && isFinite(Number(p.pnl)) ? Number(p.pnl) : 0), 0);
 }
 
 // قراءة قيمة الحساب والقوة الشرائية من صفحة المحافظ (لو مفيش أمر شغال)
