@@ -1429,7 +1429,8 @@ function getJson(host, path) {
     r.on('timeout', () => r.destroy(new Error('timeout'))); r.on('error', reject);
   });
 }
-const NEG_RE = /offering|dilut|reverse (stock )?split|delist|downgrad|investigation|lawsuit|class action|going concern|bankrupt|default|halt(ed)?\b|recall|sec charges|resign|warrants?\b|registered direct|private placement|shelf (registration|offering)|at-the-market|atm program/i;
+const NEG_RE = /offering|dilut|reverse (stock )?split|delist|downgrad|investigation|lawsuit|class action|going concern|bankrupt|default|halt(ed)?\b|recall|sec charges|warrants?\b|registered direct|private placement|shelf (registration|offering)|at-the-market|atm program/i;
+const GOV_RE = /resign|steps? down|stepping down|departure of|terminat(es|ed) (ceo|cfo|chief)|ceo (exit|depart)|cfo (exit|depart)/i;
 const POS3_RE = /fda (approv|clear)|\bapprov(ed|al)\b|acquir|acquisition|merger|buyout|take[- ]private|to be acquired|\bbeats?\b|raises? (full[- ]year |fy |its )?(guidance|outlook|forecast)|record (revenue|quarter|sales)|breakthrough|phase (3|iii)|topline|positive (data|results|topline|interim)|\bawarded\b|strategic alternatives|tender offer/i;
 const POS2_RE = /contract|partnership|collaborat|agreement|purchase order|launch|patent|expands?|upgrade|initiates?|buy rating|price target (raise|boost|increase)|grant\b|selected|clearance|designation|deal\b|order\b/i;
 async function newsFor(tv) {
@@ -1440,10 +1441,12 @@ async function newsFor(tv) {
   let v;
   if (!fresh.length) v = { tag: 'none', strength: 0, label: '⚪ بدون خبر — حركة مضاربية/فنية' };
   else {
-    const neg = fresh.find((n) => NEG_RE.test(n.title));
+    const neg = fresh.find((n) => NEG_RE.test(n.title)), gov = !neg && fresh.find((n) => GOV_RE.test(n.title));
     const p3 = fresh.find((n) => POS3_RE.test(n.title) && !NEG_RE.test(n.title)), p2 = fresh.find((n) => POS2_RE.test(n.title) && !NEG_RE.test(n.title));
-    const pick = neg ? { n: neg, tag: 'neg', strength: 2, label: '🔴 خبر سلبي / طرح أو تخفيف' } : p3 ? { n: p3, tag: 'pos', strength: 3, label: '🟢 إيجابي — قوي' } : p2 ? { n: p2, tag: 'pos', strength: 2, label: '🟢 إيجابي — متوسط' } : { n: fresh[0], tag: 'neutral', strength: 1, label: '🟡 خبر عادي / غير محسوم' };
-    v = { tag: pick.tag, strength: pick.strength, label: pick.label, title: pick.n.title, link: pick.n.link, src: pick.n.src, at: pick.n.at, count: fresh.length };
+    const pick = neg ? { n: neg, tag: 'neg', strength: 2, label: '🔴 خبر سلبي / طرح أو تخفيف' } : gov ? { n: gov, tag: 'neg', strength: 2, label: '🔴 خبر سلبي — استقالة / تغيير إداري' } : p3 ? { n: p3, tag: 'pos', strength: 3, label: '🟢 إيجابي — قوي' } : p2 ? { n: p2, tag: 'pos', strength: 2, label: '🟢 إيجابي — متوسط' } : { n: fresh[0], tag: 'neutral', strength: 1, label: '🟡 خبر عادي / غير محسوم' };
+    const kindOf = (t) => NEG_RE.test(t) ? 'neg' : GOV_RE.test(t) ? 'gov' : POS3_RE.test(t) || POS2_RE.test(t) ? 'pos' : 'plain';
+    const items = [pick.n, ...fresh.filter((n) => n !== pick.n)].slice(0, 2).map((n) => ({ title: n.title, link: n.link, at: n.at, kind: kindOf(n.title) }));
+    v = { tag: pick.tag, strength: pick.strength, label: pick.label, title: pick.n.title, link: pick.n.link, src: pick.n.src, at: pick.n.at, count: fresh.length, items };
   }
   _newsCache[tv] = { at: Date.now(), v }; return v;
 }
