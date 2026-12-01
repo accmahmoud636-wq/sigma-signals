@@ -924,14 +924,27 @@ async function loadChart(fit){
   const toTp=p.tp?((p.tp-last)/last*100):null;
   $('chInfo').innerHTML=`<span>السهم <b>${p.symbol}</b></span><span>كمية <b>${p.qty}</b></span><span>دخول <b>$${(+p.entry).toFixed(4)}</b></span>
     <span>الحالي <b>$${last.toFixed(4)}</b></span><span style="color:${pnl>=0?'#22c55e':'#ef4444'}">الربح <b>${pnl>=0?'+':''}${pnl.toFixed(2)}$ (${pct.toFixed(2)}%)</b></span>
-    ${p.ext?`<span style="color:#f59e0b">📦 من محفظة سهم — مش تحت مراقبة البوت (من غير هدف/وقف أوتوماتيك)</span>`:`<span style="color:#22c55e">🎯 $${p.tp||'—'} ${toTp!=null?`(باقي ${toTp.toFixed(2)}%)`:''}</span>${p.sl?`<span style="color:#ef4444">🛑 $${p.sl}</span>`:''}
+    ${p.ext?`<span style="color:#f59e0b">📦 من محفظة سهم — مش تحت مراقبة البوت (من غير هدف/وقف أوتوماتيك)</span><button class="pf-tab" style="color:#22c55e;border-color:#22c55e" onclick="lvlSetup('${p.symbol}')">🎯 فعّل هدف ووقف (البوت يراقب)</button>`:`<span style="color:#22c55e">🎯 $${p.tp||'—'} ${toTp!=null?`(باقي ${toTp.toFixed(2)}%)`:''}</span>${p.sl?`<span style="color:#ef4444">🛑 $${p.sl}</span>`:`<button class="pf-tab" style="color:#ef4444;border-color:#ef4444" onclick="lvlSetup('${p.symbol}')">➕ حط وقف</button>`}
     <span style="color:#94a3b8">من ${new Date(p.openedAt).toLocaleTimeString('ar-SA',{hour:'2-digit',minute:'2-digit',timeZone:'Asia/Riyadh'})}</span>`}
     ${p.ext?'':`<span style="display:flex;gap:6px;margin-inline-start:auto"><button class="pf-tab" onclick="posAct('${p._id}','be')">🛡️ الوقف على الدخول</button><button class="pf-tab" onclick="posAct('${p._id}','half')">✂️ بيع النص</button><button class="pf-tab" style="color:var(--red);border-color:rgba(255,77,77,.5)" onclick="posAct('${p._id}','sell')">🔴 بيع الآن</button></span>`}`;
 }
 loadPositions(); setInterval(loadPositions, 10000);
 // ===== 🚀 أكتر الأسهم حركة =====
 let MV_S=null;
-async function moverBuy(sym,last){
+async function lvlSetup(sym){
+  const p=CHP.find(x=>x.symbol===sym); if(!p) return;
+  const e=+p.entry||0, d=v=>+(+v).toFixed(e<1?4:2);
+  const tp0=p.tp?d(p.tp):d(e*(1+(+S.tpPct||30)/100)), sl0=p.sl?d(p.sl):d(e*(1-(+S.slPct||10)/100));
+  const tp=prompt(`🎯 ${sym}: سعر الهدف (البوت هيبيع لما السعر يلمسه)\nمتوسط التكلفة: ${e}`, tp0); if(tp===null) return;
+  const sl=prompt(`🛑 ${sym}: سعر الوقف (البوت هيبيع لو السعر نزل له)\nسيبه فاضي لو مش عاوز وقف`, sl0); if(sl===null) return;
+  if(!(Number(tp)>0)) return toast('⚠️ سعر الهدف غير صحيح');
+  if(!S.dryRun && !confirm(`البوت على التنفيذ الحقيقي — هيبيع ${p.qty} سهم ${sym} عند الهدف ${tp}$${sl?` أو الوقف ${sl}$`:''}. متأكد؟`)) return;
+  const r=await fetch('/api/bot/watch-sell',{method:'POST',headers:{...H,'Content-Type':'application/json'},body:JSON.stringify({symbol:sym,qty:p.qty,price:Number(tp),sl:sl===''?null:Number(sl)})});
+  const j=await r.json().catch(()=>({})); if(!r.ok) return toast('❌ '+(j.error||'فشل'));
+  toast((j.msg||'اتسجّل')+' — تقدر تسحب الخطوط على الشارت'); await loadPositions(); loadChart(false);
+}
+async function moverBuy(sym,last,tag){
+  if(tag==='neg' && !confirm(`🚫 ${sym} مستبعد: الخبر سلبي (طرح أسهم / تخفيف / تقسيم عكسي...). الأسهم دي غالباً بترجع تنزل بعد الصعود.\nمتأكد إنك عاوز تشتري رغم كده؟`)) return;
   const v=prompt(`🛒 شراء ${sym}\nسعر الأمر المحدد (Limit) اللي هيتبعت لسهم وينتظر التنفيذ:\n(آخر سعر ${last})`, last);
   if(v===null) return; const price=Number(v); if(!(price>0)) return toast('⚠️ سعر غير صحيح');
   if(!S.dryRun && !confirm(`البوت على التنفيذ الحقيقي — هيشتري ${sym} بأمر محدد عند ${price}$ ويفضل منتظر التنفيذ. متأكد؟`)) return;
@@ -960,7 +973,7 @@ async function loadMovers(){
       return `<div style="border-top:1px solid var(--border2);padding:6px 0">
         <div style="display:flex;align-items:center;gap:6px;direction:ltr;flex-wrap:wrap"><b style="font-family:var(--mono)">${esc(x.symbol)}</b><span class="m" style="font-size:12px">$${(+x.price).toFixed(x.price<1?4:2)}</span><span class="up m" style="font-size:12px">+${(+x.pct).toFixed(1)}%</span>
         <a href="https://www.tradingview.com/chart/?symbol=${esc(x.tv||x.symbol)}" target="_blank" rel="noopener" style="font-size:11px;text-decoration:none" title="شارت">📊</a>
-        <button class="pf-tab" style="margin-inline-start:auto;padding:2px 9px;font-size:11px;color:var(--green);border-color:var(--green)" onclick="moverBuy('${esc(x.symbol)}',${+x.price})">🛒 شراء</button></div>${why}</div>`; }).join('')+
+        ${n&&n.tag==='neg'?`<button class="pf-tab" style="margin-inline-start:auto;padding:2px 9px;font-size:11px;color:#94a3b8;border-color:#475569;opacity:.75" title="خبر سلبي (طرح/تخفيف) — مستبعد من الشراء" onclick="moverBuy('${esc(x.symbol)}',${+x.price},'neg')">🚫 مستبعد</button>`:`<button class="pf-tab" style="margin-inline-start:auto;padding:2px 9px;font-size:11px;color:var(--green);border-color:var(--green)" onclick="moverBuy('${esc(x.symbol)}',${+x.price},'${n?n.tag:''}')">🛒 شراء</button>`}</div>${why}</div>`; }).join('')+
       '<div class="hint" style="font-size:10px;margin-top:2px">آخر تحديث '+new Date(j.at).toLocaleTimeString('ar-EG',{hour:'2-digit',minute:'2-digit'})+'</div>';
   }catch(e){ el.innerHTML='<span style="color:var(--red)">⚠️ '+String(e.message).replace(/</g,'&lt;')+'</span>'; }
 }
