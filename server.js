@@ -1529,6 +1529,32 @@ app.get('/api/bot/movers', auth, adminOnly, async (req, res) => {
   } catch (e) { res.status(502).json({ error: 'مصدر الأسهم ما ردّش: ' + e.message }); }
 });
 
+// تقارير الأداء: الصفقات اللي اتنفذت فعلاً في سهم بس (مش كل الإشارات)
+app.get('/api/bot/executed', auth, adminOnly, async (req, res) => {
+  try {
+    const pos = await mongoose.connection.collection('botpositions')
+      .find({ status: { $in: ['open', 'closing', 'closed'] }, dry: { $ne: true } }).sort({ openedAt: -1 }).limit(2000).toArray();
+    const ids = pos.map((p) => p.signalId).filter(Boolean);
+    const sigs = await Signal.find({ _id: { $in: ids } }).select('strategy').lean();
+    const strat = {}; sigs.forEach((x) => { strat[String(x._id)] = x.strategy; });
+    const out = [];
+    for (const p of pos) {
+      const closed = p.status === 'closed';
+      if (closed && !isFinite(Number(p.pnl))) continue;   // اتقفلت من غير بيع حقيقي (مكررة / مش في المحفظة)
+      const pnl = closed ? Number(p.pnl) : null;
+      out.push({
+        _id: p._id, symbol: p.symbol, action: 'BUY', qty: p.qty, price: p.entry, tp: p.tp, sl: p.sl,
+        exitPrice: p.exitPrice ?? null, pnl, pct: closed && isFinite(Number(p.pct)) ? Number(p.pct) : null,
+        status: closed ? (pnl > 0 ? 'target' : 'stopped') : 'open',
+        reason: p.reason || '', strategy: strat[String(p.signalId)] || '—',
+        openedAt: p.filledAt || p.openedAt, closedAt: p.closedAt || null,
+        receivedAt: closed ? (p.closedAt || p.openedAt) : (p.filledAt || p.openedAt),
+      });
+    }
+    res.json(out);
+  } catch(e) { res.status(500).json({ error: e.message }); }
+});
+
 app.get('/api/bot/trades', auth, adminOnly, async (req, res) => {
   try {
     const list = await Signal.find({ 'tradeResult.broker': 'sahm' })
