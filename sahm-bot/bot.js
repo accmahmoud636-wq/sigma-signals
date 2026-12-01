@@ -103,11 +103,11 @@ async function openBrowser() {
     try {
       const u = rq.url();
       const watching = Date.now() < orderWatchUntil && rq.method() !== 'GET' && /sahmcapital\.com/.test(u) && !/query|heart|log|track|collect|coupon|available-list|sentry/i.test(u);
-      if (watching) log('📤 طلب اتبعت لسهم بعد الإرسال: ' + u.replace(/^https?:\/\//, '').split('?')[0]);
+      if (watching && /trade|order|entrust|pwd|password|unlock|verify/i.test(u)) log('📤 طلب اتبعت لسهم بعد الإرسال: ' + u.replace(/^https?:\/\//, '').split('?')[0]);
       if (!watching && (rq.method() === 'GET' || !/sahmcapital\.com/.test(u) || !/trade\/order/i.test(u) || /query/i.test(u))) return;
       const h = rq.headers(); for (const k of Object.keys(h)) if (/cookie|authorization|token/i.test(k)) h[k] = '(موجود)';
       await mongoose.connection.collection('sahmorderreq').insertOne({ url: u, method: rq.method(), headers: h, post: (rq.postData() || '').slice(0, 3000), at: new Date() });
-      log('🧩 اتسجّل طلب الأمر: ' + u.replace(/^https?:\/\//, '').split('?')[0]);
+      if (/trade\/order/i.test(u)) log('🧩 اتسجّل طلب الأمر: ' + u.replace(/^https?:\/\//, '').split('?')[0]);
     } catch (_) {}
   });
   ctx.on('close', () => log('المتصفح اتقفل', 'warn'));
@@ -116,7 +116,7 @@ async function openBrowser() {
     try {
       if (Date.now() < orderWatchUntil && r.request().method() !== 'GET' && /sahmcapital\.com/.test(r.url()) && !/query|heart|log|track|collect|coupon|available-list|sentry/i.test(r.url())) {
         const body = (await r.text().catch(() => '')).replace(/\s+/g, ' ').slice(0, 300);
-        log(`📥 رد سهم على الأمر (${r.status()}): ${body}`);
+        if (/trade|order|entrust|pwd|password|unlock|verify/i.test(r.url())) log(`📥 رد سهم على الأمر (${r.status()}): ${body}`);
         lastOrderReply = body;
       }
       const u = r.url();
@@ -1216,17 +1216,11 @@ async function sellOrder({ symbol, qty, price, confirm, market }) {
     await dismissPopups();
     if (!(await ensureUSMarket())) throw new Error('صفحة سهم مش على السوق المختار');
     if (!page.url().startsWith(URL_PORTFOLIO)) { await page.goto(URL_PORTFOLIO, { waitUntil: 'domcontentloaded' }); await sleep(4000); }
-    // 1) زرار "بيع" في صف السهم في جدول الأسهم المملوكة
-    const row = page.locator('tr:visible', { hasText: symbol }).filter({ has: page.getByText('بيع', { exact: true }) }).first();
-    if (await row.count()) await row.getByText('بيع', { exact: true }).first().click();
-    else {
-      // بديل: تذكرة التداول + البحث عن الرمز + بيع
-      await openTicketSearch();
-      await selectSymbol(null, symbol);
-    }
-    await sleep(1500);
-    // 2) نوع الأمر: محدد
-    const sp = await ticketPanel(); if (!sp) throw new Error('تذكرة البيع ما فتحتش');
+    // 1) نفس تذكرة التداول اللي الشراء والبيع التلقائي بيستخدموها (زرار "بيع" في جدول الأسهم كان بيعلّق: Timeout)
+    await closeDialogs().catch(() => {});
+    const sp = await freshTicketWithSymbol(symbol);
+    if (!sp) throw new Error('تذكرة البيع ما فتحتش');
+    await sleep(500);
     await pickIn(sp, 0, lastFund ? new RegExp(lastFund) : /الهامش|الرئيسية/).catch(() => {});
     await setSide(sp, 'بيع');
     // بسعر السوق: أمر "السوق" في الجلسة الرسمية — وبرّاها محدد تحت آخر سعر بـ 2% (بيتنفذ فوراً)
