@@ -799,7 +799,7 @@ async function prepareTicket() {
   }
   await pickIn(panel, 1, useMarketOrder() ? /السوق/ : /المحدد/);
   await setSide(panel, 'شراء');
-  if (Date.now() - ticketAt > 10 * 60 * 1000) { ticketAt = Date.now(); log('🎫 تذكرة التداول مفتوحة وجاهزة — مستنية الإشارة'); }
+  if (Date.now() - ticketAt > 3 * 3600 * 1000) { ticketAt = Date.now(); log('🎫 تذكرة التداول مفتوحة وجاهزة — مستنية الإشارة'); }
   return panel;
 }
 
@@ -876,7 +876,7 @@ function sizeOrder(sig, quiet) {
   }
   // تقليص المبلغ ليتناسب مع القوة الشرائية المتاحة (قراءة حديثة فقط) — هامش 2% للعمولة والانزلاق
   const A = C.account; let capped = false;
-  if (A && A.currency === 'USD' && A.buyingPower != null && isFinite(A.buyingPower) && A.at && Date.now() - new Date(A.at).getTime() <= 10 * 60 * 1000) {
+  if (A && A.currency === 'USD' && A.buyingPower != null && isFinite(A.buyingPower) && A.at && Date.now() - new Date(A.at).getTime() <= 3 * 3600 * 1000) {
     const room = Math.max(0, Number(A.buyingPower) * 0.98);
     if (amount > room) { amount = room; capped = true; }
   }
@@ -890,7 +890,7 @@ function sizeOrder(sig, quiet) {
 function fundsProblem(sig) {
   const a = C.account;
   if (!a || a.currency !== 'USD' || a.buyingPower == null || !isFinite(a.buyingPower)) return null;
-  if (!a.at || Date.now() - new Date(a.at).getTime() > 10 * 60 * 1000) return null; // قراءة قديمة — ما نوقفش عليها
+  if (!a.at || Date.now() - new Date(a.at).getTime() > 3 * 3600 * 1000) return null; // قراءة قديمة — ما نوقفش عليها
   const { limit, qty } = sizeOrder(sig, true);
   const cost = Math.max(qty, 1) * limit;
   if (qty >= 1 && cost <= a.buyingPower) return null;
