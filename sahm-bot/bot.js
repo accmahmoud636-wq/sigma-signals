@@ -40,11 +40,57 @@ fs.mkdirSync(SHOTS, { recursive: true });
 
 // ---------- تليجرام ----------
 let Logs; // collection botlogs (سجل التطبيق في المنصة)
+
+// ── صياغة رسمية: كل رسائل السجل وتيليجرام وحالة المنصة تمر من هنا (لا تمس محددات المتصفح) ──
+const FORMAL = [
+  [/ما اتنفذش/g, 'لم يُنفَّذ'], [/اتنفذ فعلاً/g, 'نُفِّذ فعلياً'], [/اتنفذ/g, 'نُفِّذ'],
+  [/ما اتبعتش/g, 'لم يُرسَل'], [/اتبعت لسهم/g, 'أُرسل إلى سهم'], [/اتبعت/g, 'أُرسل'],
+  [/اتباعت/g, 'بِيعت'], [/اتباع نص/g, 'تم بيع نصف'], [/اتباع/g, 'تم بيع'],
+  [/اتلغى/g, 'أُلغي'], [/اتلغت/g, 'أُلغيت'], [/اتحفظ/g, 'حُفظ'], [/اتحدثت/g, 'تم تحديثها'], [/اتحدّث/g, 'تم تحديثه'],
+  [/اتحوّلت لسوق/g, 'تم التحويل إلى سوق'], [/اتحوّلت للمحفظة/g, 'تم التحويل إلى المحفظة'], [/اتحوّلت لـ ?/g, 'تم التحويل إلى '],
+  [/اتقفلت/g, 'أُغلقت'], [/اتقفل/g, 'أُغلق'], [/اتسجّل/g, 'سُجّل'], [/اتسجلت/g, 'سُجّلت'], [/اتسحب/g, 'تم استيراد'],
+  [/اتصوّرت/g, 'تم التقاط'], [/اتنقلت/g, 'نُقلت'], [/اتشال/g, 'أُزيل'], [/اتمسحت/g, 'حُذفت'], [/اتملت/g, 'اكتمل إعدادها'],
+  [/(?<![\u0621-\u064A])اتأكد/g, 'تأكد'], [/(?<![\u0621-\u064A])اتوقف/g, 'تم إيقاف'], [/(?<![\u0621-\u064A])اشتغل/g, 'تم تشغيل'],
+  [/مفيش أي/g, 'لا يوجد أي'], [/مفيش/g, 'لا يوجد'], [/مفيهاش/g, 'لا يتضمن'],
+  [/ما قدرتش أثبّت/g, 'تعذّر تثبيت'], [/ما قدرتش أختار/g, 'تعذّر اختيار'], [/ما قدرتش أضغط على/g, 'تعذّر الضغط على'],
+  [/ما قدرتش أتحوّل/g, 'تعذّر التحويل'], [/ما لقيتش/g, 'لم يُعثر على'],
+  [/ما ظهرتش/g, 'لم تظهر'], [/ما ظهرش/g, 'لم يظهر'], [/ما فتحتش/g, 'لم تُفتح'], [/ما نفعتش/g, 'لم تنجح'], [/ما نفعش/g, 'لم ينجح'], [/ما وصلش/g, 'لم يصل'], [/ما ردّش/g, 'لم يستجب'],
+  [/مش هبيع غير لما أتأكد إن السهم معاك/g, 'لن يُنفَّذ البيع إلا بعد التأكد من وجود السهم لديك'],
+  [/مش قادر أطلع منه/g, 'تعذّر الخروج منه'], [/مش راد/g, 'لا يستجيب'], [/مش هينفذ/g, 'لن ينفّذ'], [/مش هيبيع/g, 'لن يبيع'],
+  [/مش متاحة/g, 'غير متاحة'], [/مش موجود/g, 'غير موجود'], [/مش محفوظ/g, 'غير محفوظ'], [/مش ظاهر/g, 'غير ظاهر'], [/مش مدعوم/g, 'غير مدعوم'],
+  [/مش معروفة/g, 'غير معروفة'], [/مش مسجل دخول/g, 'غير مسجَّل الدخول'], [/مش متأكد/g, 'غير متأكد'], [/مش على/g, 'ليست على'], [/مش داخل/g, 'غير داخل'], [/مش في/g, 'ليس في'], [/(?<![\u0621-\u064A])مش /g, 'غير '],
+  [/لسه مستني التنفيذ/g, 'لا يزال بانتظار التنفيذ'], [/لسه مستنية/g, 'لا تزال بانتظار'], [/لسه طالبة/g, 'لا تزال تطلب'], [/لسه شغالة/g, 'لا تزال فعّالة'], [/(?<![\u0621-\u064A])لسه(?![\u0621-\u064A])/g, 'لا يزال'],
+  [/(?<![\u0621-\u064A])دلوقتي(?![\u0621-\u064A])/g, 'الآن'], [/النهارده/g, 'اليوم'], [/(?<![\u0621-\u064A])عشان(?![\u0621-\u064A])/g, 'لكي'],
+  [/(نافذة|قراءة|صفقة|محاولة) تانية/g, '$1 أخرى'], [/(نافذة|قراءة|صفقة) تاني/g, '$1 أخرى'], [/(?<![\u0621-\u064A])تاني(?![\u0621-\u064A])/g, 'مرة أخرى'], [/تانية/g, 'أخرى'],
+  [/بوت سهم/g, 'نظام سهم'], [/البوت/g, 'النظام'],
+  [/هيدخله لوحده/g, 'سيدخله تلقائياً'], [/لوحده/g, 'تلقائياً'], [/بيفضل/g, 'يبقى'], [/بيتباع/g, 'قيد البيع'], [/بيملا/g, 'يُعدّ'],
+  [/(?<![\u0621-\u064A])بي(?=(?:بيع|شتري|حدّث|حدث|عيد|حاول|ختار|راقب|حدد|ستخدم|سحب|صوّر|دخل|حسب|شتغل|وصل))/g, 'ي'],
+  [/(?<![\u0621-\u064A])هي(?!ئ|كل)(?=[ء-ي])/g, 'سي'], [/(?<![\u0621-\u064A])هت(?=[ء-ي])/g, 'ست'],
+  [/(\S*(?:ة|الأسهم|الأوامر|الطلبات|الخانات|الأزرار|النتائج))\s+اللي(?![\u0621-\u064A])/g, '$1 التي'], [/(?<![\u0621-\u064A])اللي(?![\u0621-\u064A])/g, 'الذي'],
+  [/\s*(ال\S+)\s+دي(?![\u0621-\u064A])/g, ' هذه $1'], [/\s*(ال\S+)\s+ده(?![\u0621-\u064A])/g, ' هذا $1'],
+  [/(?<![\u0621-\u064A])كمان(?![\u0621-\u064A])/g, 'أيضاً'], [/فاضي/g, 'فارغ'], [/فاضية/g, 'فارغة'], [/بإيدك/g, 'يدوياً'], [/ولا حاجة/g, 'لا شيء'], [/كله صح/g, 'كل شيء صحيح'],
+  [/شوف الصورة/g, 'راجع الصورة'], [/(?<![\u0621-\u064A])سيب /g, 'اترك '], [/(?<![\u0621-\u064A])اقفل/g, 'أغلق'], [/اكتبه/g, 'أدخله'], [/(?<![\u0621-\u064A])اكتب /g, 'أدخل '], [/(?<![\u0621-\u064A])جرب /g, 'جرّب '],
+  [/عدّى/g, 'مضى'], [/شلت/g, 'أزيلت'], [/مقفولة/g, 'مغلقة'], [/بفتحها/g, 'ستُفتح'], [/بستخدم/g, 'يُستخدم'], [/برجّعها/g, 'ستُعاد'],
+  [/مستنية/g, 'بانتظار'], [/مستني/g, 'بانتظار'], [/قاعد في/g, 'قائم في'], [/متابعه/g, 'يتابعه'], [/متابعهم/g, 'يتابعهم'],
+  [/ضغطت/g, 'تم الضغط على'], [/\sبس(?=\s*(?:$|[<\n.،—]))/g, ' فقط'], [/\sبس\s/g, ' لكن '],
+  [/القايمة/g, 'القائمة'], [/نتايج/g, 'نتائج'], [/الدايرة الخضرا/g, 'الدائرة الخضراء'], [/زراير/g, 'أزرار'], [/زرار/g, 'زر'],
+  [/وضع التجربة/g, 'وضع المحاكاة'], [/تجربة:/g, 'محاكاة:'], [/تنفيذ حقيقي/g, 'تنفيذ فعلي'],
+];
+function formal(text) {
+  if (text == null) return text;
+  let s = String(text);
+  if (!/[؀-ۿ]/.test(s)) return s;
+  for (const [re, to] of FORMAL) s = s.replace(re, to);
+  return s;
+}
+
 function log(msg, level = 'info') {
+  msg = formal(msg);
   console.log(level === 'error' ? '✖' : '•', msg);
   if (Logs) Logs.insertOne({ level, msg: String(msg).replace(/<[^>]+>/g, ''), at: new Date() }).catch(() => {});
 }
 function tg(text, level) {
+  text = formal(text);
   log(text, level);
   const token = C.tgToken || process.env.TG_TOKEN, chat = C.tgChatId || process.env.TG_CHAT_ID;
   if (!token || !chat) return;
@@ -53,6 +99,7 @@ function tg(text, level) {
 }
 // Telegram message with inline buttons: rows = [[{text, data}], ...] (presses are handled by the platform webhook)
 function tgButtons(text, rows) {
+  text = formal(text);
   log(text);
   const token = C.tgToken || process.env.TG_TOKEN, chat = C.tgChatId || process.env.TG_CHAT_ID;
   if (!token || !chat) return;
@@ -827,8 +874,15 @@ function sizeOrder(sig, quiet) {
     if (net) amount = net * C.sizePct / 100;
     else if (!quiet) log(`نسبة من المحفظة: قيمة الحساب بالدولار مش معروفة — استخدام المبلغ الثابت ${C.amount}$`, 'warn');
   }
+  // تقليص المبلغ ليتناسب مع القوة الشرائية المتاحة (قراءة حديثة فقط) — هامش 2% للعمولة والانزلاق
+  const A = C.account; let capped = false;
+  if (A && A.currency === 'USD' && A.buyingPower != null && isFinite(A.buyingPower) && A.at && Date.now() - new Date(A.at).getTime() <= 10 * 60 * 1000) {
+    const room = Math.max(0, Number(A.buyingPower) * 0.98);
+    if (amount > room) { amount = room; capped = true; }
+  }
   const qty = Math.floor(amount / (C.orderType === 'limit' ? limit : sig.price * 1.01));
-  return { limit, amount, qty };
+  if (capped && !quiet) log(`تم تقليص حجم الأمر ليتناسب مع القوة الشرائية المتاحة (${Number(A.buyingPower).toFixed(2)}$) — الكمية ${qty}`, 'warn');
+  return { limit, amount, qty, capped };
 }
 
 // فحص الرصيد قبل الشراء — من آخر قراءة للقوة الشرائية (بتتحدث كل دقيقة، من غير ما نكلم سهم)
@@ -839,7 +893,7 @@ function fundsProblem(sig) {
   if (!a.at || Date.now() - new Date(a.at).getTime() > 10 * 60 * 1000) return null; // قراءة قديمة — ما نوقفش عليها
   const { limit, qty } = sizeOrder(sig, true);
   const cost = Math.max(qty, 1) * limit;
-  if (cost <= a.buyingPower) return null;
+  if (qty >= 1 && cost <= a.buyingPower) return null;
   return `الصفقة محتاجة ~${cost.toFixed(2)}$ والقوة الشرائية ${Number(a.buyingPower).toFixed(2)}$`;
 }
 
@@ -1097,7 +1151,7 @@ async function setTradingSession(panel) {
 
 // ---------- بيع من المنصة (زرار "بيع" في محفظتي) ----------
 // confirm=false: يملا التذكرة ويصوّرها من غير إرسال (معاينة) — confirm=true: يبعت الأمر فعلاً
-const setOrder = (orderState, orderMsg) => Settings.updateOne({ key: 'sahm' }, { $set: { orderState, orderMsg, orderAt: new Date() }, $unset: { command: '' } }).catch(() => {});
+const setOrder = (orderState, orderMsg) => (orderMsg = formal(orderMsg), Settings.updateOne({ key: 'sahm' }, { $set: { orderState, orderMsg, orderAt: new Date() }, $unset: { command: '' } }).catch(() => {}));
 async function sellOrder({ symbol, qty, price, confirm }) {
   symbol = String(symbol || '').toUpperCase(); qty = Math.floor(Number(qty)); price = Number(price);
   if (!symbol || !(qty > 0) || !(price > 0)) return setOrder('error', 'بيانات البيع ناقصة');
@@ -1192,7 +1246,7 @@ async function storeOrders(list, mk) {
 
 // ===== تسجيل الدخول من المنصة (رقم الجوال + رمز التحقق) =====
 const setLogin = (loginState, loginMsg) =>
-  Settings.updateOne({ key: 'sahm' }, { $set: { loginState, loginMsg }, $unset: { command: '' } }).catch(() => {});
+  Settings.updateOne({ key: 'sahm' }, { $set: { loginState, loginMsg: formal(loginMsg) }, $unset: { command: '' } }).catch(() => {});
 
 // نافذة الدخول في سهم بتفتح جوه iframe — فبندوّر في كل الإطارات
 async function inFrames(make, timeout = 15000) {
