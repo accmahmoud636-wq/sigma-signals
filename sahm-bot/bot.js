@@ -411,14 +411,22 @@ function livePrice(symbol) {
   });
 }
 
-// بيع فوري من التذكرة المفتوحة: سوق في الجلسة العادية، وبرّها محدد تحت السعر بـ 1% (عشان يتنفذ على طول)
+// بيع فوري بسعر السوق: في الجلسة الرسمية أمر "السوق" (بيتنفذ بالسعر الحالي على طول)
+// برّا الجلسة الرسمية سهم ما بتقبلش أمر سوق ← محدد تحت آخر سعر لحظي بـ 2% (بيتنفذ على طول بأحسن سعر طلب، مش بسعر الليمت)
 async function sellNow(symbol, qty, price) {
   const t0 = Date.now();
+  const live = await livePrice(symbol).catch(() => null);
+  if (live > 0) price = live;
   await closeDialogs();
   const panel = await freshTicketWithSymbol(symbol);
   await setSide(panel, 'بيع');
   await setTradingSession(panel);
-  await (await priceField(panel)).fill(String(round(price * 0.99)));
+  let mkt = false;
+  if (C.market === 'SA' || usSession() === 'regular') mkt = await pickIn(panel, 1, /السوق/).catch(() => false);
+  if (!mkt) {
+    await pickIn(panel, 1, /المحدد/).catch(() => {});
+    await (await priceField(panel)).fill(String(round(price * 0.98)));
+  }
   await (await qtyField(panel)).fill(String(qty));
   if (await isDemo()) throw new Error('الصفحة على التداول التجريبي — البيع اتلغى');
   await assertRealFund(panel);
@@ -437,10 +445,11 @@ async function sellNow(symbol, qty, price) {
   }
   if (!(await verifySent(symbol))) throw new Error('ضغطت إرسال البيع بس مفيش طلب وصل لسهم');
   { const rej = orderRejection(lastOrderReply); if (rej) throw new Error('سهم رفضت أمر البيع: ' + rej); }
-  log(`⚡ بيع محدد ${qty} ${symbol} @ ${round(price * 0.99)} — اتبعت بعد ${((Date.now() - t0) / 1000).toFixed(1)} ث`);
+  log(`⚡ بيع ${mkt ? 'بسعر السوق' : 'محدد @ ' + round(price * 0.98)} ${qty} ${symbol} (آخر سعر ${price}) — اتبعت بعد ${((Date.now() - t0) / 1000).toFixed(1)} ث`);
   pushShot(`بعد بيع ${qty} ${symbol}`).catch(() => {});
-  setSide(panel, 'شراء').catch(() => {}); // نرجّع التذكرة جاهزة للشراء
-  return false;
+  // نرجّع التذكرة جاهزة للشراء (محدد + شراء)
+  (async () => { await pickIn(panel, 1, /المحدد/).catch(() => {}); await setSide(panel, 'شراء').catch(() => {}); })();
+  return { mkt, price };
 }
 
 // أمر الشراء بيفضل "pending" لحد ما السهم يظهر فعلاً في محفظة سهم — ساعتها بس البوت يبدأ يراقب الهدف/الوقف
@@ -682,10 +691,10 @@ async function monitorPositions() {
           return;
         }
         const before = Number(h.currentAmount != null ? h.currentAmount : have) || have;
-        const mkt = await sellNow(p.symbol, p.qty, px);
+        const so = await sellNow(p.symbol, p.qty, px), mkt = so.mkt; px = so.price || px;
         // الأمر اتبعت بس — مش معناه إنه اتباع. الصفقة بتتقفل لما السهم يخرج فعلاً من المحفظة (checkPending)
-        await col.updateOne({ _id: p._id }, { $set: { status: 'selling', sellSentAt: new Date(), sellQty: p.qty, holdBefore: before, exitPrice: px, sellLimit: round(px * 0.99), orderType: mkt ? 'market' : 'limit', sellWarned: false } });
-        tg(`📨 <b>أمر بيع ${p.symbol} اتبعت لسهم</b> — ${reason}\nكمية ${p.qty} | محدد ${round(px * 0.99)}\n⏳ مستني التنفيذ — هبعتلك ✅ أول ما يتباع فعلاً`);
+        await col.updateOne({ _id: p._id }, { $set: { status: 'selling', sellSentAt: new Date(), sellQty: p.qty, holdBefore: before, exitPrice: px, sellLimit: mkt ? 'السوق' : round(px * 0.98), orderType: mkt ? 'market' : 'limit', sellWarned: false } });
+        tg(`📨 <b>أمر بيع ${p.symbol} اتبعت لسهم</b> — ${reason}\nكمية ${p.qty} | ${mkt ? 'بسعر السوق' : 'محدد ' + round(px * 0.98)} (آخر سعر ${px})\n⏳ مستني التنفيذ — هبعتلك ✅ أول ما يتباع فعلاً`);
         setTimeout(() => { if (!working) refreshPortfolio().catch(() => {}); }, 8000);
       } catch (e) {
         const tries = (p.tries || 0) + 1;
@@ -1189,8 +1198,9 @@ async function setTradingSession(panel) {
 // ---------- بيع من المنصة (زرار "بيع" في محفظتي) ----------
 // confirm=false: يملا التذكرة ويصوّرها من غير إرسال (معاينة) — confirm=true: يبعت الأمر فعلاً
 const setOrder = (orderState, orderMsg) => Settings.updateOne({ key: 'sahm' }, { $set: { orderState, orderMsg, orderAt: new Date() }, $unset: { command: '' } }).catch(() => {});
-async function sellOrder({ symbol, qty, price, confirm }) {
+async function sellOrder({ symbol, qty, price, confirm, market }) {
   symbol = String(symbol || '').toUpperCase(); qty = Math.floor(Number(qty)); price = Number(price);
+  if (market) { const lv = await livePrice(symbol).catch(() => null); if (lv > 0) price = lv; }
   if (!symbol || !(qty > 0) || !(price > 0)) return setOrder('error', 'بيانات البيع ناقصة');
   await setOrder('working', `${confirm ? 'جاري إرسال' : 'جاري تجهيز معاينة'} بيع ${qty} ${symbol} @ ${price}...`);
   working = true;
@@ -1211,19 +1221,24 @@ async function sellOrder({ symbol, qty, price, confirm }) {
     // 2) نوع الأمر: محدد
     const sp = await ticketPanel(); if (!sp) throw new Error('تذكرة البيع ما فتحتش');
     await pickIn(sp, 0, lastFund ? new RegExp(lastFund) : /الهامش|الرئيسية/).catch(() => {});
-    await pickIn(sp, 1, /المحدد/).catch(() => {});
     await setSide(sp, 'بيع');
-    const priceIn = await priceField(sp);
-    // 3) السعر والكمية
-    await priceIn.fill(String(price));
+    // بسعر السوق: أمر "السوق" في الجلسة الرسمية — وبرّاها محدد تحت آخر سعر بـ 2% (بيتنفذ فوراً)
+    let mkt = false;
+    if (market) { await setTradingSession(sp).catch(() => {}); if (C.market === 'SA' || usSession() === 'regular') mkt = await pickIn(sp, 1, /السوق/).catch(() => false); }
+    if (!mkt) {
+      await pickIn(sp, 1, /المحدد/).catch(() => {});
+      if (market) price = round(price * 0.98);
+      await (await priceField(sp)).fill(String(price));
+    }
+    const how = mkt ? 'بسعر السوق' : 'بسعر ' + price;
     await (await qtyField(sp)).fill(String(qty));
     await sleep(800);
     const ticket = (await page.locator('body').innerText().catch(() => '')).replace(/\s+/g, ' ');
     const sideOk = /بيع/.test(ticket);
-    await pushShot(`معاينة بيع ${qty} ${symbol} @ ${price}`);
+    await pushShot(`معاينة بيع ${qty} ${symbol} ${how}`);
     if (!confirm) {
       await page.keyboard.press('Escape').catch(() => {});
-      return setOrder('preview', `📸 المعاينة جاهزة: بيع ${qty} ${symbol} بسعر ${price} — شوف الصورة، ولو كله صح اضغط "تأكيد البيع"`);
+      return setOrder('preview', `📸 المعاينة جاهزة: بيع ${qty} ${symbol} ${how} — شوف الصورة، ولو كله صح اضغط "تأكيد البيع"`);
     }
     if (!sideOk) throw new Error('مش متأكد إن التذكرة على "بيع" — اتلغى');
     // 4) إرسال + تأكيد (نفس مسار البيع التلقائي: زرار الإرسال الحقيقي + كلمة مرور التداول + فحص رد سهم)
@@ -1241,9 +1256,11 @@ async function sellOrder({ symbol, qty, price, confirm }) {
     const rej = orderRejection(lastOrderReply);
     if (rej) throw new Error('سهم رفضت الأمر: ' + rej);
     await pushShot(`بعد إرسال بيع ${qty} ${symbol}`);
-    tg(`🔴 <b>أمر بيع محدد من المنصة</b>\n${symbol} | كمية ${qty} | محدد ${price}\n(بيفضل معلق في سهم لحد ما السعر يوصله)`);
+    tg(`🔴 <b>أمر بيع من المنصة اتبعت لسهم</b>\n${symbol} | كمية ${qty} | ${how}\n` + (market ? '⏳ المفروض يتنفذ فوراً — اتأكد من محفظتك في سهم' : '(بيفضل معلق في سهم لحد ما السعر يوصله)'));
     setTimeout(() => { refreshPortfolio().catch(() => {}); }, 4000); // يحدّث أوامر اليوم عشان تظهر على الشارت
-    return setOrder('sent', `✅ اتبعت أمر بيع ${qty} ${symbol} بسعر ${price} — معلق في سهم ويظهر على الشارت`);
+    if (mkt || market) setTimeout(() => { refreshPortfolio().catch(() => {}); }, 12000);
+    pickIn(sp, 1, /المحدد/).catch(() => {});
+    return setOrder('sent', `📨 اتبعت أمر بيع ${qty} ${symbol} ${how}` + (market ? ' — المفروض يتنفذ فوراً، اتأكد من المحفظة' : ' — معلق في سهم ويظهر على الشارت'));
   } catch (e) {
     await pushShot('خطأ في البيع');
     await page.keyboard.press('Escape').catch(() => {});
