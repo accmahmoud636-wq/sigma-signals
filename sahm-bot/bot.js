@@ -1645,6 +1645,7 @@ async function handle(sig, Signals) {
     if (Object.keys(uns).length) { await mongoose.connection.collection('sahmportfolio').updateOne({ key: 'sahm' }, { $unset: uns }); log('🧹 اتمسحت بيانات محفظة مش الحقيقية: ' + Object.keys(uns).join(', ')); }
   } catch (_) {}
   await refreshSettings();
+  log('إصدار النظام: 2026-12-01-B — تحجيم الأمر حسب القوة الشرائية مفعّل');
   console.log(`🚀 Sahm Bot | ${C.dry ? 'وضع التجربة' : 'تنفيذ حقيقي'} | ${C.amount}$ | سعر ${C.minPrice}-${C.maxPrice}`);
   // نبضة كل دقيقة: المنصة بتعرض "البوت متصل"
   working = false;
