@@ -1188,9 +1188,36 @@ app.get('/api/bot/portfolio', auth, adminOnly, async (req, res) => {
   } catch(e) { res.status(500).json({ error: e.message }); }
 });
 
+// دمج الصفقات المفتوحة على نفس السهم في صفقة واحدة (كمية = المجموع ، دخول = متوسط مرجّح ، هدف/وقف من المتوسط)
+// نفس منطق البوت — بيتعمل هنا كمان عشان الدمج يحصل فورًا من المنصة
+const roundPx = (p) => (p >= 1 ? Math.round(p * 100) / 100 : Math.round(p * 10000) / 10000);
+async function mergeOpenPositions() {
+  const col = mongoose.connection.collection('botpositions');
+  const open = await col.find({ status: 'open' }).sort({ openedAt: 1 }).toArray();
+  const groups = {};
+  for (const o of open) (groups[(o.market || 'US') + ':' + o.symbol] = groups[(o.market || 'US') + ':' + o.symbol] || []).push(o);
+  let st = null;
+  for (const k of Object.keys(groups)) {
+    const g = groups[k];
+    if (g.length < 2) continue;
+    if (!st) st = (await BotSettings.findOne({ key: 'sahm' }).lean()) || {};
+    const [base, ...rest] = g;
+    const qty = g.reduce((a, o) => a + (Number(o.qty) || 0), 0);
+    if (!(qty > 0)) continue;
+    const entry = roundPx(g.reduce((a, o) => a + (Number(o.entry) || 0) * (Number(o.qty) || 0), 0) / qty);
+    const tpPct = Number(st.tpPct) || 5, slPct = Number(st.slPct) || 3;
+    const set = { qty, entry, tp: roundPx(entry * (1 + tpPct / 100)), sl: roundPx(entry * (1 - slPct / 100)), mergedCount: g.length, mergedAt: new Date(), tries: 0 };
+    const halfSold = g.reduce((a, o) => a + (Number(o.halfSold) || 0), 0);
+    if (halfSold) { set.halfSold = halfSold; set.halfPnl = g.reduce((a, o) => a + (Number(o.halfPnl) || 0), 0); }
+    await col.updateOne({ _id: base._id, status: 'open' }, { $set: set });
+    await col.updateMany({ _id: { $in: rest.map((o) => o._id) }, status: 'open' }, { $set: { status: 'merged', mergedInto: base._id, closedAt: new Date() } });
+  }
+}
+
 // صفقات البوت المفتوحة (للشارت)
 app.get('/api/bot/positions', auth, adminOnly, async (req, res) => {
   try {
+    await mergeOpenPositions().catch((e) => console.log('mergeOpenPositions: ' + e.message));
     const open = await mongoose.connection.collection('botpositions')
       .find({ status: { $in: ['open', 'closing'] } }).sort({ openedAt: -1 }).limit(20).toArray();
     res.json(open);
