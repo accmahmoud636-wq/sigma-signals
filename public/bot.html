@@ -575,7 +575,7 @@ async function loadStats(){
 }
 
 const LBL = {'rejected':'<span style="color:var(--red)">⛔ سهم رفضت</span>','sent':'<span style="color:var(--blue)">📨 اتبعت</span>','dry-run':'<span style="color:var(--yellow)">🧪 تجربة</span>','error':'<span style="color:var(--red)">❌ فشل</span>','skipped':'<span style="color:var(--muted2)">↷ تخطي</span>'};
-const PST = {pending:'<span style="color:var(--yellow)">⏳ مستني التنفيذ</span>',unfilled:'<span style="color:var(--red)">⚠️ ما اتنفذش</span>',expired:'<span style="color:var(--muted2)">⌛ انتهى</span>',open:'<span style="color:var(--blue)">🔵 مفتوحة</span>',closing:'<span style="color:var(--yellow)">⏳ بيتباع</span>',closed:'<span style="color:var(--green)">✅ مقفولة</span>',error:'<span style="color:var(--red)">❌ فشل البيع</span>',rejected:'<span style="color:var(--red)">⛔ سهم رفضت</span>',merged:'<span style="color:var(--blue)">🔗 اتدمجت في صفقة واحدة</span>'};
+const PST = {pending:'<span style="color:var(--yellow)">⏳ مستني التنفيذ</span>',unfilled:'<span style="color:var(--red)">⚠️ ما اتنفذش</span>',expired:'<span style="color:var(--muted2)">⌛ انتهى</span>',open:'<span style="color:var(--blue)">🔵 مفتوحة</span>',closing:'<span style="color:var(--yellow)">⏳ بيتباع</span>',closed:'<span style="color:var(--green)">✅ مقفولة</span>',error:'<span style="color:var(--red)">❌ فشل البيع</span>',rejected:'<span style="color:var(--red)">⛔ سهم رفضت</span>',merged:'<span style="color:var(--blue)">🔗 اتدمجت في صفقة واحدة</span>',selling:'<span style="color:var(--yellow)">📨 أمر بيع مستني التنفيذ</span>'};
 const tm = d => d ? new Date(d).toLocaleTimeString('ar',{hour:'2-digit',minute:'2-digit'}) : '';
 function pnlOf(s){ const p=s.position; if(!p) return null; if(realSold(p)) return p.real.sold.pl; if(unconfirmed(p)) return null; if(p.pnl!=null) return p.pnl; if(p.status==='open'&&p.lastPrice&&p.entry) return (p.lastPrice-p.entry)*p.qty; return null; }
 function realSold(p){ return p&&p.real&&p.real.sold; }
@@ -870,7 +870,7 @@ function chMode_view(){ const has=CHP.length>0;
   $('chBox').style.display=has&&!chAll?'block':'none'; $('chInfo').style.display=has&&!chAll?'flex':'none';
   $('chTools').style.display=has&&!chAll?'flex':'none'; $('chGrid').style.display=has&&chAll?'grid':'none'; }
 function renderChTabs(){
-  $('chTabs').innerHTML=(CHP.length>1?`<button class="ch-tab ${chAll?'on':''}" onclick="chPickAll()">🔲 الكل (${CHP.length})</button>`:'')+CHP.map(p=>`<button class="ch-tab ${!chAll&&p.symbol===chSym?'on':''}" onclick="chPick('${p.symbol}')">${p.symbol}${p.status==='closing'?' ⏳':''}</button>`).join('')+(chAll?`<button class="ch-tab" onclick="chFull()" title="ملء الشاشة">⛶</button>`:'');
+  $('chTabs').innerHTML=(CHP.length>1?`<button class="ch-tab ${chAll?'on':''}" onclick="chPickAll()">🔲 الكل (${CHP.length})</button>`:'')+CHP.map(p=>`<button class="ch-tab ${!chAll&&p.symbol===chSym?'on':''}" onclick="chPick('${p.symbol}')">${p.symbol}${p.status==='closing'||p.status==='selling'?' ⏳':''}</button>`).join('')+(chAll?`<button class="ch-tab" onclick="chFull()" title="ملء الشاشة">⛶</button>`:'');
 }
 async function loadPositions(){
   try{ const r=await fetch('/api/bot/positions',{headers:H}); if(!r.ok) return; CHP=await r.json(); }catch(_){ return; }
