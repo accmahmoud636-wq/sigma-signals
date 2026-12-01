@@ -92,7 +92,7 @@ async function login() {
     localStorage.setItem('mm_token', data.token);
     localStorage.setItem('mm_name', data.name);
     localStorage.setItem('mm_role', data.role);
-    window.location.href = data.role === 'admin' ? '/admin' : '/';
+    window.location.href = data.role === 'admin' ? '/bot' : '/';
   } catch(e) {
     showError('تعذر الاتصال بالسيرفر');
   } finally {

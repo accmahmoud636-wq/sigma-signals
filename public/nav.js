@@ -4,7 +4,7 @@
   var role = localStorage.getItem('mm_role');
   var isAdmin = role === 'admin';
   var LINKS = [
-    { href: '/', icon: '📡', label: 'الإشارات', match: ['/', '/index.html'] },
+    { href: '/', icon: '📡', label: 'الإشارات', match: ['/', '/index.html'], user: true },
     { href: '/reports.html', icon: '📈', label: 'الأداء والتقارير', match: ['/reports', '/reports.html'] },
     { href: '/bot', icon: '🤖', label: 'التداول الآلي', match: ['/bot', '/bot.html'], admin: true },
     { href: '/admin', icon: '👥', label: 'المشتركين', match: ['/admin', '/admin.html'], admin: true },
@@ -28,6 +28,7 @@
     var nav = document.createElement('nav'); nav.className = 'mm-nav';
     LINKS.forEach(function (l) {
       if (l.admin && !isAdmin) return;
+      if (l.user && isAdmin) return;   // صفحة الإشارات للمشتركين بس
       var a = document.createElement('a'); a.href = l.href;
       a.textContent = l.icon + ' ' + (window.tr ? window.tr(l.label) : l.label);
       if (l.match.indexOf(path) !== -1) a.className = 'on';
