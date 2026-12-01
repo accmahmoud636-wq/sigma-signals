@@ -1086,7 +1086,7 @@ app.get('/api/bot/stats', auth, adminOnly, async (req, res) => {
   try {
     const col = mongoose.connection.collection('botpositions');
     const today = nyDate(Date.now());
-    const pos = await col.find({ status: { $in: ['open', 'closing', 'closed'] }, dry: { $ne: true } })
+    const pos = await col.find({ status: { $in: ['open', 'closing', 'selling', 'closed'] }, dry: { $ne: true } })
       .project({ status: 1, qty: 1, entry: 1, pnl: 1, closedAt: 1, openedAt: 1 }).toArray();
     let reserved = 0, realized = 0, todayTrades = 0;
     for (const p of pos) {
@@ -1244,7 +1244,7 @@ app.get('/api/bot/positions', auth, adminOnly, async (req, res) => {
   try {
     await mergeOpenPositions().catch((e) => console.log('mergeOpenPositions: ' + e.message));
     const open = await mongoose.connection.collection('botpositions')
-      .find({ status: { $in: ['open', 'closing'] } }).sort({ openedAt: -1 }).limit(20).toArray();
+      .find({ status: { $in: ['open', 'closing', 'selling'] } }).sort({ openedAt: -1 }).limit(20).toArray();
     res.json(open);
   } catch(e) { res.status(500).json({ error: e.message }); }
 });
@@ -1533,7 +1533,7 @@ app.get('/api/bot/movers', auth, adminOnly, async (req, res) => {
 app.get('/api/bot/executed', auth, adminOnly, async (req, res) => {
   try {
     const pos = await mongoose.connection.collection('botpositions')
-      .find({ status: { $in: ['open', 'closing', 'closed'] }, dry: { $ne: true } }).sort({ openedAt: -1 }).limit(2000).toArray();
+      .find({ status: { $in: ['open', 'closing', 'selling', 'closed'] }, dry: { $ne: true } }).sort({ openedAt: -1 }).limit(2000).toArray();
     const ids = pos.map((p) => p.signalId).filter(Boolean);
     const sigs = await Signal.find({ _id: { $in: ids } }).select('strategy').lean();
     const strat = {}; sigs.forEach((x) => { strat[String(x._id)] = x.strategy; });
