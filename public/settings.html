@@ -70,6 +70,7 @@ header{background:var(--bg2);border-bottom:1px solid var(--border);padding:0 20p
 .msg-err{background:rgba(255,77,77,.1);color:var(--red);border:1px solid rgba(255,77,77,.2)}
 </style>
 <script src="/i18n.js"></script><script src="/i18n-dict.js"></script><script src="/pro.js" defer></script>
+<script src="/nav.js" defer></script>
 </head>
 <body>
 
@@ -224,13 +225,6 @@ header{background:var(--bg2);border-bottom:1px solid var(--border);padding:0 20p
         <div class="setting-info"><div class="setting-label">انتهاء الاشتراك</div></div>
         <span style="font-family:var(--mono);font-size:13px" id="acc-exp">—</span>
       </div>
-      <div class="setting-row">
-        <div class="setting-info"><div class="setting-label">Webhook URL</div></div>
-        <div style="display:flex;gap:8px;align-items:center">
-          <span style="font-family:var(--mono);font-size:11px;color:var(--blue)" id="wh-url"></span>
-          <button class="btn-test" onclick="copyWH()">نسخ</button>
-        </div>
-      </div>
     </div>
   </div>
 
@@ -243,7 +237,7 @@ const token = localStorage.getItem('mm_token');
 if (!token) window.location.href = '/login.html';
 
 document.getElementById('uname').textContent  = localStorage.getItem('mm_name') || '';
-document.getElementById('wh-url').textContent = location.origin + '/webhook';
+
 
 // ── Load user info ──────────────────────────
 async function loadMe() {

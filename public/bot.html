@@ -170,6 +170,7 @@ label.l{font-size:11px;margin-bottom:4px}
 .ch-iv{padding:3px 8px;border-radius:6px;border:1px solid var(--border2);background:var(--bg3);color:var(--muted2);cursor:pointer;font-size:11px}
 .ch-iv.on{color:var(--gold);border-color:var(--gold)}
 </style>
+<script src="/nav.js" defer></script>
 </head>
 <body>
 <header>
@@ -194,9 +195,9 @@ label.l{font-size:11px;margin-bottom:4px}
   <div class="kpis">
     <div class="kpi"><span>قيمة الحساب</span><b id="s-net">—</b></div>
     <div class="kpi"><span>القوة الشرائية</span><b id="s-bp">—</b></div>
-    <div class="kpi"><span>ربح/خسارة اليوم</span><b id="s-pnl">—</b></div>
+    <div class="kpi"><span>ربح/خسارة مفتوح</span><b id="s-pnl">—</b></div>
     <div class="kpi"><span>صفقات</span><b id="s-total">—</b></div>
-    <div class="kpi"><span>محجوز</span><b id="s-res">—</b></div>
+    <div class="kpi"><span>في الأسهم</span><b id="s-res">—</b></div>
     <div class="kpi"><span>مبلغ الصفقة</span><b id="s-amt">—</b></div>
   </div>
 </div>
@@ -531,6 +532,7 @@ function renderStatus(){
   $('s-bp').textContent  = a.buyingPower != null ? Number(a.buyingPower).toLocaleString('en-US') + cur : '—';
   $('s-amt').textContent = S.sizeMode === 'percent' ? (S.sizePct + '%') : money(S.amount);
   $('acctHint').textContent = a.at ? 'آخر تحديث لبيانات الحساب: ' + new Date(a.at).toLocaleTimeString('ar') : 'بيانات الحساب بتظهر لما البوت يشتغل ويقرأها من سهم';
+  if (typeof PF!=='undefined') kpiFromPF();
 }
 
 async function load(form){
@@ -569,8 +571,7 @@ async function loadStats(){
   const r = await fetch('/api/bot/stats',{headers:H}); if(!r.ok) return;
   const s = await r.json();
   $('s-total').textContent = s.totalTrades;
-  $('s-res').textContent = money(s.reserved);
-  const p=$('s-pnl'); p.textContent = money(s.pnlToday); p.style.color = s.pnlToday>0?'var(--green)':s.pnlToday<0?'var(--red)':'';
+  kpiFromPF();
 }
 
 const LBL = {'rejected':'<span style="color:var(--red)">⛔ سهم رفضت</span>','sent':'<span style="color:var(--blue)">📨 اتبعت</span>','dry-run':'<span style="color:var(--yellow)">🧪 تجربة</span>','error':'<span style="color:var(--red)">❌ فشل</span>','skipped':'<span style="color:var(--muted2)">↷ تخطي</span>'};
@@ -699,16 +700,30 @@ function ordPL(o,bs,D){
 function pfSet(m){ PFM=m; $('pfUS').classList.toggle('on',m==='US'); $('pfSA').classList.toggle('on',m==='SA'); renderPF(); loadAN(); }
 async function loadPF(){ const r=await fetch('/api/bot/portfolio',{headers:H}); if(!r.ok) return; PF=await r.json(); renderPF(); }
 function listOf(d){ if(!d) return []; if(Array.isArray(d)) return d; for(const k of ['holdsList','dataList','list','positions','records']) if(Array.isArray(d[k])) return d[k]; return []; }
-function renderPF(){
-  const D=PF[PFM]||{}, cur=PFM==='US'?'$':'ر.س';
-  const A=D.queryAllAsset||{}, sec=A.security||{}, P=D.queryTodayProfitLoss||{};
-  $('pfInfo').textContent = D.at ? ('المحفظة '+(D.fund||'')+' — آخر تحديث: '+new Date(D.at).toLocaleString('ar-EG')) : 'لسه مفيش بيانات للسوق ده — البوت لازم يكون مسجل دخول وفاتح على السوق ده';
+// شريط الأرقام فوق بياخد من نفس مصدر "محفظتي في سهم" — رقم واحد في كل المنصة
+function pfNums(D){
+  D=D||{}; const A=D.queryAllAsset||{}, sec=A.security||{}, P=D.queryTodayProfitLoss||{};
   const holds=listOf(D.queryHoldsList);
   const mv=holds.reduce((s,h)=>s+(num(pick(h,['marketValue','marketVal','positionValue','assetValue']))||0),0);
   const pl=holds.reduce((s,h)=>s+(plOf(h)||0),0);
   const totalCash=pick(A,['totalCash'])??pick(sec,['securityTotalCash','cashAssetBalance']);
-  const net = pick(P,['totalAsset','netAsset','netAssets']) ?? ((num(totalCash)||0)+mv);
-  const today = pick(P,['todayProfitLoss','todayProfit','dayProfitLoss','todayIncome']);
+  const net=num(pick(P,['totalAsset','netAsset','netAssets'])) ?? (D.queryAllAsset||holds.length ? (num(totalCash)||0)+mv : null);
+  return { at:D.at, holds, mv, pl, totalCash, net, bp:num(pick(sec,['buyingPower'])), today:num(pick(P,['todayProfitLoss','todayProfit','dayProfitLoss','todayIncome'])), sec };
+}
+function kpiFromPF(){
+  const n=pfNums(PF[S.market||'US']); if(!n.at) return;
+  if(n.net!==null) $('s-net').textContent=fm(n.net);
+  if(n.bp!==null) $('s-bp').textContent=fm(n.bp);
+  $('s-res').textContent=money(n.mv);
+  const p=$('s-pnl'); p.textContent=money(n.pl); p.style.color=n.pl>0?'var(--green)':n.pl<0?'var(--red)':'';
+  p.title='ربح/خسارة الأسهم اللي معاك دلوقتي (من سهم)';
+  $('acctHint').textContent='من محفظة سهم — آخر تحديث: '+new Date(n.at).toLocaleTimeString('ar');
+}
+function renderPF(){
+  kpiFromPF();
+  const D=PF[PFM]||{}, cur=PFM==='US'?'$':'ر.س';
+  const N=pfNums(D), sec=N.sec, holds=N.holds, mv=N.mv, pl=N.pl, totalCash=N.totalCash, net=N.net, today=N.today;
+  $('pfInfo').textContent = D.at ? ('المحفظة '+(D.fund||'')+' — آخر تحديث: '+new Date(D.at).toLocaleString('ar-EG')) : 'لسه مفيش بيانات للسوق ده — البوت لازم يكون مسجل دخول وفاتح على السوق ده';
   const boxes=[['صافي الأصول',net],['إجمالي النقد',totalCash],['القوة الشرائية',pick(sec,['buyingPower'])],['أقصى قوة شرائية',pick(sec,['maxBuyingPower'])],['القيمة السوقية للأسهم',mv],['ربح/خسارة غير محققة',pl,true],['ربح/خسارة اليوم',today,true],['قابل للسحب',pick(sec,['cashCanWithDraw'])]];
   $('pfSum').innerHTML=boxes.filter(b=>b[1]!==undefined).map(([k,v,c])=>`<div class="pf-box"><div class="v ${c?cls(v):''}">${fm(v)} <span style="font-size:12px">${cur}</span></div><div class="k">${k}</div></div>`).join('');
   $('pfHolds').innerHTML = holds.length ? holds.map(h=>{
