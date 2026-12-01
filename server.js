@@ -10,6 +10,29 @@ const app    = express();
 const server = http.createServer(app);
 
 app.use(express.json());
+
+// ── صياغة رسمية لرسائل الخادم الموجهة للمستخدم (error / msg / message / label) ──
+const FORMAL_SRV = [
+  [/مش موجود في محفظة سهم/g, 'غير موجود في محفظة سهم'], [/مش موجود/g, 'غير موجود'],
+  [/الصفقة لسه مستنية التنفيذ/g, 'الصفقة لا تزال بانتظار التنفيذ'], [/الصفقة مش مفتوحة/g, 'الصفقة غير مفتوحة'],
+  [/رقم الجوال لازم يكون/g, 'يجب أن يكون رقم الجوال'], [/ويبدأ بـ 5/g, 'ويبدأ بالرقم 5'],
+  [/مصدر الأسهم ما ردّش/g, 'مصدر بيانات الأسهم لم يستجب'], [/البوت/g, 'النظام'],
+  [/هيراقب/g, 'سيراقب'], [/هيبيع/g, 'سيبيع'], [/لما السعر يلمس/g, 'عند ملامسة السعر'], [/تمام:/g, 'تم:'],
+  [/جاري/g, 'جارٍ'], [/ضيفه من/g, 'أضفه من'], [/شكله غلط/g, 'يبدو غير صحيح'], [/لازم يبدأ/g, 'يجب أن يبدأ'],
+  [/رسالة مش مفهومة — اتسجلت بس/g, 'رسالة غير مفهومة — تم تسجيلها فقط'], [/مش قادر يجيب/g, 'تعذّر جلب'],
+  [/للعلم بس/g, 'للعلم فقط'], [/دلوقتي/g, 'الآن'], [/بيبيع النص/g, 'ينفّذ بيع النصف'], [/بيبيع الكل/g, 'ينفّذ بيع الكل'],
+  [/الوقف بقى على الدخول/g, 'تم نقل الوقف إلى سعر الدخول'], [/بقى (\S+)\$/g, 'أصبح $1$'],
+  [/خطأ في السيرفر/g, 'خطأ في الخادم'],
+];
+const formalSrv = (v) => { if (typeof v !== 'string' || !/[؀-ۿ]/.test(v)) return v; for (const [re, to] of FORMAL_SRV) v = v.replace(re, to); return v; };
+app.use((req, res, next) => {
+  const j = res.json.bind(res);
+  res.json = (b) => {
+    try { if (b && typeof b === 'object' && !Array.isArray(b)) for (const k of ['error', 'msg', 'message', 'label']) if (typeof b[k] === 'string') b[k] = formalSrv(b[k]); } catch (e) {}
+    return j(b);
+  };
+  next();
+});
 app.use(express.static(path.join(__dirname, 'public')));
 
 // ─── MongoDB ───────────────────────────────────
@@ -1262,7 +1285,9 @@ app.post('/api/bot/watch-sell', auth, adminOnly, async (req, res) => {
   try {
     const symbol = String(req.body.symbol || '').toUpperCase().replace(/[^A-Z0-9.\-]/g, '').slice(0, 12);
     const qty = Math.floor(Number(req.body.qty)), price = Number(req.body.price);
+    const sl = req.body.sl != null && req.body.sl !== '' ? Number(req.body.sl) : null;
     if (!symbol || !(qty > 0) || !(price > 0)) return res.status(400).json({ error: 'الرمز والكمية والسعر مطلوبين' });
+    if (sl != null && !(sl > 0)) return res.status(400).json({ error: 'سعر الوقف غير صحيح' });
     const col = mongoose.connection.collection('botpositions');
     const pf = await mongoose.connection.collection('sahmportfolio').findOne({ key: 'sahm' });
     const holds = (((pf || {}).US || {}).queryHoldsList || {}).holdsList || [];
@@ -1271,11 +1296,11 @@ app.post('/api/bot/watch-sell', auth, adminOnly, async (req, res) => {
     if (have <= 0) return res.status(400).json({ error: symbol + ' مش موجود في محفظة سهم' });
     const open = await col.findOne({ symbol, market: 'US', status: 'open' });
     if (open) {
-      await col.updateOne({ _id: open._id }, { $set: { tp: price, levelsEditedAt: new Date() } });
+      await col.updateOne({ _id: open._id }, { $set: Object.assign({ tp: price, levelsEditedAt: new Date() }, sl != null ? { sl } : {}) });
       return res.json({ ok: true, msg: `🎯 الهدف على ${symbol} بقى ${price}$ — البوت هيبيع ${open.qty} سهم لما السعر يلمسه` });
     }
     const q = Math.min(qty, have), cost = Number(h.costPrice) || Number(h.lastPrice) || price;
-    await col.insertOne({ symbol, qty: q, entry: cost, tp: price, sl: null, signalId: null, market: 'US', status: 'open',
+    await col.insertOne({ symbol, qty: q, entry: cost, tp: price, sl, signalId: null, market: 'US', status: 'open',
       openedAt: new Date(), filledAt: new Date(), manual: true, origin: 'watch-sell' });
     res.json({ ok: true, msg: `🎯 تمام: البوت هيراقب ${symbol} ولما السعر يلمس ${price}$ هيبيع ${q} سهم` });
   } catch (e) { res.status(500).json({ error: e.message }); }
