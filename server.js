@@ -177,12 +177,21 @@ async function getBotSettings() {
 }
 const User   = mongoose.model('User',   UserSchema);
 
+// ─── كلمات المرور: بتتخزن مشفرة (scrypt) — والقديمة اللي متخزنة نص عادي بتتشفر أول ما صاحبها يدخل ───
+function hashPw(pw) { const salt = crypto.randomBytes(16).toString('hex'); return 'scrypt$' + salt + '$' + crypto.scryptSync(String(pw), salt, 64).toString('hex'); }
+function checkPw(stored, pw) {
+  if (!stored || pw == null) return false;
+  if (!stored.startsWith('scrypt$')) return stored === String(pw);
+  const [, salt, h] = stored.split('$'), a = Buffer.from(h, 'hex'), b = crypto.scryptSync(String(pw), salt, 64);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
 // ─── Admin Init ────────────────────────────────
 async function initAdmin() {
   try {
     const exists = await User.findOne({ username: 'admin' });
     if (!exists) {
-      await User.create({ username:'admin', password:'admin123', name:'Admin', email:'admin@millionaire.com', role:'admin', active:true });
+      await User.create({ username:'admin', password:hashPw('admin123'), name:'Admin', email:'admin@millionaire.com', role:'admin', active:true });
       console.log('✅ Admin created');
     }
   } catch(e) {}
@@ -705,11 +714,12 @@ async function adminOnly(req, res, next) {
 app.post('/api/login', async (req, res) => {
   try {
     const { username, password } = req.body;
-    const user = await User.findOne({ username, password });
-    if (!user) return res.status(401).json({ error: 'اسم المستخدم أو كلمة المرور خاطئة' });
+    const user = await User.findOne({ username });
+    if (!user || !checkPw(user.password, password)) return res.status(401).json({ error: 'اسم المستخدم أو كلمة المرور خاطئة' });
     if (!user.active) return res.status(403).json({ error: 'الحساب موقوف' });
     if (user.expiresAt && new Date(user.expiresAt) < new Date())
       return res.status(403).json({ error: 'انتهى اشتراكك' });
+    if (!user.password.startsWith('scrypt$')) user.password = hashPw(password);
     user.token     = crypto.randomBytes(32).toString('hex');
     user.lastLogin = new Date();
     await user.save();
@@ -729,8 +739,9 @@ app.get('/api/me', auth, (req, res) => {
 
 app.put('/api/me/password', auth, async (req, res) => {
   const { oldPassword, newPassword } = req.body;
-  if (req.user.password !== oldPassword) return res.status(400).json({ error: 'كلمة المرور القديمة خاطئة' });
-  req.user.password = newPassword;
+  if (!newPassword || String(newPassword).length < 6) return res.status(400).json({ error: 'كلمة المرور الجديدة لازم 6 حروف على الأقل' });
+  if (!checkPw(req.user.password, oldPassword)) return res.status(400).json({ error: 'كلمة المرور القديمة خاطئة' });
+  req.user.password = hashPw(newPassword);
   await req.user.save();
   res.json({ ok: true });
 });
@@ -743,7 +754,7 @@ app.get('/api/signals', auth, async (req, res) => {
   res.json(signals);
 });
 
-app.put('/api/signals/:id', auth, async (req, res) => {
+app.put('/api/signals/:id', auth, adminOnly, async (req, res) => {
   try {
     const { status, closePrice } = req.body;
     const sig = await Signal.findByIdAndUpdate(req.params.id, { status, closePrice, closedAt: new Date() }, { new: true });
@@ -885,15 +896,16 @@ app.post('/webhook', express.text({ type: () => true, limit: '64kb' }), async (r
 
 // ─── Admin ─────────────────────────────────────
 app.get('/api/admin/users', auth, adminOnly, async (req, res) => {
-  res.json(await User.find().select('-token'));
+  res.json(await User.find().select('-token -password'));
 });
 
 app.post('/api/admin/users', auth, adminOnly, async (req, res) => {
   try {
     const { username, password, name, email, days } = req.body;
     const expiresAt = days ? new Date(Date.now() + days * 86400000) : null;
-    const user = await User.create({ username, password, name, email, role:'user', active:true, expiresAt });
-    res.json({ ok: true, user });
+    if (!username || !password || !name) return res.status(400).json({ error: 'اسم المستخدم وكلمة المرور والاسم مطلوبين' });
+    const user = await User.create({ username, password: hashPw(password), name, email, role:'user', active:true, expiresAt });
+    res.json({ ok: true, user: { _id: user._id, username: user.username, name: user.name } });
   } catch(e) {
     if (e.code === 11000) return res.status(400).json({ error: 'اسم المستخدم موجود' });
     res.status(500).json({ error: e.message });
@@ -906,7 +918,7 @@ app.put('/api/admin/users/:id', auth, adminOnly, async (req, res) => {
     const update = {};
     if (active !== undefined) update.active = active;
     if (days)     update.expiresAt = new Date(Date.now() + days * 86400000);
-    if (password) update.password = password;
+    if (password) update.password = hashPw(password);
     if (name)     update.name = name;
     await User.findByIdAndUpdate(req.params.id, update);
     res.json({ ok: true });
@@ -1067,22 +1079,35 @@ app.post('/api/bot/test-telegram', auth, adminOnly, async (req, res) => {
   res.json({ ok: !!(r && r.ok), error: r && !r.ok ? r.description : (r ? null : 'بيانات تليجرام ناقصة') });
 });
 
-// إحصائيات اليوم: الصفقات المنفذة + ربح/خسارة تقديرية من الأسعار اللي المنصة بتتابعها
+// إحصائيات اليوم — من الصفقات الحقيقية (botpositions) ومحفظة سهم، مش من الإشارات
+const nyDate = (d) => new Date(d).toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+const pickN = (o, ks) => { if (!o) return null; for (const k of ks) { const v = Number(o[k]); if (o[k] != null && o[k] !== '' && isFinite(v)) return v; } return null; };
 app.get('/api/bot/stats', auth, adminOnly, async (req, res) => {
   try {
-    const dayStart = new Date(); dayStart.setHours(0, 0, 0, 0);
-    const sent = await Signal.find({ 'tradeResult.broker': 'sahm', 'tradeResult.status': 'sent' })
-      .select('status closePrice currentPrice tradeResult').lean();
-    let today = 0, pnlToday = 0, reserved = 0;
-    for (const s of sent) {
-      const t = s.tradeResult, qty = t.qty || 0, entry = t.limit || 0;
-      const isToday = t.at && new Date(t.at) >= dayStart;
-      if (isToday) today++;
-      if (s.status === 'open') reserved += qty * entry;
-      const exit = s.status === 'open' ? s.currentPrice : s.closePrice;
-      if (isToday && exit) pnlToday += qty * (exit - entry);
+    const col = mongoose.connection.collection('botpositions');
+    const today = nyDate(Date.now());
+    const pos = await col.find({ status: { $in: ['open', 'closing', 'closed'] }, dry: { $ne: true } })
+      .project({ status: 1, qty: 1, entry: 1, pnl: 1, closedAt: 1, openedAt: 1 }).toArray();
+    let reserved = 0, realized = 0, todayTrades = 0;
+    for (const p of pos) {
+      if (p.status !== 'closed') reserved += (Number(p.qty) || 0) * (Number(p.entry) || 0);
+      if (p.openedAt && nyDate(p.openedAt) === today) todayTrades++;
+      if (p.status === 'closed' && p.closedAt && nyDate(p.closedAt) === today && isFinite(Number(p.pnl))) realized += Number(p.pnl);
     }
-    res.json({ totalTrades: sent.length, todayTrades: today, pnlToday: +pnlToday.toFixed(2), reserved: +reserved.toFixed(2) });
+    // ربح/خسارة اليوم: رقم سهم نفسه لو متقري النهارده ، وإلا المحقق من صفقات البوت المقفولة النهارده
+    const pf = await mongoose.connection.collection('sahmportfolio').findOne({ key: 'sahm' });
+    const U = (pf && pf.US) || {};
+    const fresh = U.at && nyDate(U.at) === today;
+    const sahmToday = fresh ? pickN(U.queryTodayProfitLoss, ['todayProfitLoss', 'todayProfit', 'dayProfitLoss', 'todayIncome']) : null;
+    const sec = (U.queryAllAsset && U.queryAllAsset.security) || {};
+    res.json({
+      totalTrades: pos.length, todayTrades,
+      pnlToday: +(sahmToday != null ? sahmToday : realized).toFixed(2),
+      pnlSource: sahmToday != null ? 'sahm' : 'bot',
+      reserved: +reserved.toFixed(2),
+      buyingPower: pickN(sec, ['buyingPower']),
+      bpAt: U.at || null,
+    });
   } catch(e) { res.status(500).json({ error: e.message }); }
 });
 
