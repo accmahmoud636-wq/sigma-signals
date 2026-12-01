@@ -1,5 +1,6 @@
 /* قاموس صفحة التداول الآلي + العناصر المشتركة */
 I18N.add({
+"🔴 خبر سلبي — استقالة / تغيير إداري": ["خبر سلبي — استقالة / تغيير إداري", "Negative — resignation / management change"],
 /* ===== التنقل والعناوين ===== */
 "MILLIONAIRE · التداول الآلي": ["MILLIONAIRE · التداول الآلي", "MILLIONAIRE · Automated Trading"],
 "📊 الداشبورد": ["لوحة المؤشرات", "Dashboard"],
