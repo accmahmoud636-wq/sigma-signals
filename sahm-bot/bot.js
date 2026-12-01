@@ -117,7 +117,8 @@ async function openBrowser() {
       if (Date.now() < orderWatchUntil && r.request().method() !== 'GET' && /sahmcapital\.com/.test(r.url()) && !/query|heart|log|track|collect|coupon|available-list|sentry/i.test(r.url())) {
         const body = (await r.text().catch(() => '')).replace(/\s+/g, ' ').slice(0, 300);
         if (/trade|order|entrust|pwd|password|unlock|verify/i.test(r.url())) log(`📥 رد سهم على الأمر (${r.status()}): ${body}`);
-        lastOrderReply = body;
+        if (body) lastOrderReply = body;   // رد فاضي (زي تتبع/إحصائيات) ما يمسحش رد الأمر الحقيقي
+        if (/trade\/order\/entrust/i.test(r.url())) lastEntrustReply = body || '(فاضي)';
       }
       const u = r.url();
       if (!/sahmcapital\.com/.test(u) || /quoteapi|recaptcha|\/hq\//.test(u)) return;
@@ -429,7 +430,7 @@ async function sellNow(symbol, qty, price) {
   await (await qtyField(panel)).fill(String(qty));
   if (await isDemo()) throw new Error('الصفحة على التداول التجريبي — البيع اتلغى');
   await assertRealFund(panel);
-  orderWatchUntil = Date.now() + 40000; lastOrderReply = '';
+  orderWatchUntil = Date.now() + 40000; lastOrderReply = ''; lastEntrustReply = '';
   pinJustAccepted = false;
   await submitOrder(panel, 'بيع');
   await confirmOrder();
@@ -438,12 +439,13 @@ async function sellNow(symbol, qty, price) {
     pinJustAccepted = false;
     log('Trading unlocked - submitting the order again');
     await sleep(600);
-    orderWatchUntil = Date.now() + 20000; lastOrderReply = '';
+    orderWatchUntil = Date.now() + 20000; lastOrderReply = ''; lastEntrustReply = '';
     await submitOrder((await ticketPanel()) || panel, 'بيع');
     await confirmOrder();
   }
+  await retryIfTradeTimeout(panel, 'بيع');
   if (!(await verifySent(symbol))) throw new Error('ضغطت إرسال البيع بس مفيش طلب وصل لسهم' + (lastTicketWhy ? ' — سهم بتقول: ' + lastTicketWhy : ''));
-  { const rej = orderRejection(lastOrderReply); if (rej) throw new Error('سهم رفضت أمر البيع: ' + rej); }
+  { const rej = orderRejection(lastEntrustReply || lastOrderReply); if (rej) throw new Error('سهم رفضت أمر البيع: ' + rej); }
   log(`⚡ بيع بسعر السوق (محدد @ ${round(price * 0.98)}) ${qty} ${symbol} (آخر سعر ${price}) — اتبعت بعد ${((Date.now() - t0) / 1000).toFixed(1)} ث`);
   pushShot(`بعد بيع ${qty} ${symbol}`).catch(() => {});
   // نرجّع التذكرة جاهزة للشراء (محدد + شراء)
@@ -797,7 +799,7 @@ async function submitOrder(panel, side) {
 // بعد الإرسال: لو سهم ما استلمتش أي طلب خلال 4 ثواني نقول بوضوح
 async function verifySent(symbol) {
   const t0 = Date.now();
-  while (Date.now() - t0 < 8000) { if (lastOrderReply) return true; await sleep(250); }
+  while (Date.now() - t0 < 8000) { if (lastEntrustReply || lastOrderReply) return true; await sleep(250); }
   // نقرا رسالة سهم اللي ظاهرة (خطأ في الكمية / السعر / قفل التداول ...) عشان نعرف السبب الحقيقي
   lastTicketWhy = await page.evaluate(() => {
     const vis = (e) => e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden';
@@ -812,13 +814,13 @@ async function verifySent(symbol) {
 let lastTicketWhy = '';
 // Unlock Sahm's trading lock once per session so orders don't stop for the password
 let unlockTriedAt = 0;
-async function unlockTrading() {
-  if (working || !loggedIn || !C.tradePin || usSession() === 'closed') return;
-  if (Date.now() - unlockTriedAt < 4 * 60 * 1000) return;
+async function unlockTrading(force) {
+  if (!force && (working || !loggedIn || !C.tradePin || usSession() === 'closed')) return;
+  if (!force && Date.now() - unlockTriedAt < 4 * 60 * 1000) return;
   const panel = await ticketPanel().catch(() => null);
   if (!panel) return;
   const LOCKED = /^\s*\u0625\u0631\u0633\u0627\u0644 \u0627\u0644\u0623\u0645\u0631\s*$/; // submit label while locked
-  if (!(await panel.getByText(LOCKED).locator('visible=true').count().catch(() => 0))) return; // already unlocked
+  if (!force && !(await panel.getByText(LOCKED).locator('visible=true').count().catch(() => 0))) return; // already unlocked
   unlockTriedAt = Date.now();
   const lock = panel.locator('[class*=lock]:visible, svg[class*=lock]:visible, [aria-label*=lock i]:visible').first();
   let target = (await lock.count().catch(() => 0)) ? lock : null;
@@ -838,10 +840,33 @@ async function unlockTrading() {
   const ok = await enterPinIfAsked().catch((e) => { log('unlock: ' + e.message, 'warn'); return false; });
   pinJustAccepted = false;
   log(ok ? '🔓 Trading unlocked for this session' : 'Unlock: no password dialog appeared');
+  return ok;
+}
+
+// سهم بترد "انتهت مهلة تسجيل الدخول إلى التداول" (10000112) لما جلسة رمز التداول تخلص —
+// الأمر بيترفض من غير ما تطلب الرمز. هنا بندخل الرمز من جديد ونبعت نفس الأمر مرة تانية
+const TRADE_TIMEOUT = (r) => /10000112|مهلة تسجيل الدخول إلى التداول|trading login/i.test(r || '');
+async function waitEntrust(ms) { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (lastEntrustReply) return lastEntrustReply; await sleep(200); } return lastEntrustReply; }
+async function retryIfTradeTimeout(panel, side) {
+  const r = await waitEntrust(4000);
+  if (!TRADE_TIMEOUT(r)) return false;
+  log('🔐 سهم: جلسة التداول انتهت — بدخل رمز التداول من جديد وبعيد إرسال الأمر', 'warn');
+  if (!C.tradePin) throw new Error('جلسة التداول في سهم انتهت ومفيش رمز تداول محفوظ — احفظه من الإعدادات ← الاتصال بسهم');
+  await sleep(800);
+  let ok = await enterPinIfAsked().catch(() => false);   // ساعات سهم بتفتح نافذة الرمز لوحدها بعد الرفض
+  if (!ok) { unlockTriedAt = 0; ok = await unlockTrading(true).catch(() => false); }
+  if (!ok) { await pushShot('جلسة التداول انتهت'); throw new Error('جلسة التداول في سهم انتهت وما لقيتش مكان أدخل فيه رمز التداول — افتح سهم ودخّل الرمز مرة'); }
+  await sleep(700);
+  orderWatchUntil = Date.now() + 20000; lastOrderReply = ''; lastEntrustReply = ''; pinJustAccepted = false;
+  await submitOrder((await ticketPanel()) || panel, side);
+  await confirmOrder();
+  const r2 = await waitEntrust(5000);
+  if (TRADE_TIMEOUT(r2)) throw new Error('سهم لسه بتقول جلسة التداول انتهت بعد إدخال الرمز');
+  return true;
 }
 setInterval(() => { unlockTrading().catch(() => {}); }, 60 * 1000);
 let ticketAt = 0;
-let orderWatchUntil = 0, lastOrderReply = '', pinJustAccepted = false;
+let orderWatchUntil = 0, lastOrderReply = '', lastEntrustReply = '', pinJustAccepted = false;
 async function prepareTicket() {
   let panel = await ticketPanel();
   if (!panel) { await openTicketSearch(); panel = await ticketPanel(); }
@@ -955,6 +980,7 @@ function orderRejection(reply) {
   try {
     const j = JSON.parse(reply);
     const m = j && (j.msg || j.message || j.errorMsg || j.error_msg || j.errMsg || '');
+    if (j && j.code != null && String(j.code) !== '10000000' && String(j.code) !== '0' && String(j.code) !== '200') return String(m || ('كود ' + j.code)).slice(0, 160);
     if (j && (j.success === false || j.ok === false || /^(error|fail|failed|rejected)$/i.test(String(j.status || '')))) return String(m || 'سهم رفضت الأمر').slice(0, 160);
   } catch (_) { /* مش JSON كامل — نكمّل بالكلمات */ }
   const hit = reply.match(/(غير كاف\S*|القوة الشرائية\S*|رصيد\S*|مرفوض\S*|رفض\S*|insufficient[^"]{0,60}|buying power[^"]{0,60}|not enough[^"]{0,60}|rejected[^"]{0,60})/i);
@@ -1002,7 +1028,7 @@ async function placeBuy(sig) {
   // إرسال + تأكيد
   if (await isDemo()) throw new Error('الصفحة على التداول التجريبي — الأمر اتلغى');
   await assertRealFund(panel);
-  orderWatchUntil = Date.now() + 40000; lastOrderReply = '';
+  orderWatchUntil = Date.now() + 40000; lastOrderReply = ''; lastEntrustReply = '';
   pinJustAccepted = false;
   await submitOrder(panel, 'شراء');
   await confirmOrder();
@@ -1011,12 +1037,13 @@ async function placeBuy(sig) {
     pinJustAccepted = false;
     log('Trading unlocked - submitting the order again');
     await sleep(600);
-    orderWatchUntil = Date.now() + 20000; lastOrderReply = '';
+    orderWatchUntil = Date.now() + 20000; lastOrderReply = ''; lastEntrustReply = '';
     await submitOrder((await ticketPanel()) || panel, 'شراء');
     await confirmOrder();
   }
+  await retryIfTradeTimeout(panel, 'شراء');
   if (!(await verifySent(symbol))) log('No order request seen after submit - tracking as pending anyway (the fill check will confirm)', 'warn');
-  const rejected = orderRejection(lastOrderReply);
+  const rejected = orderRejection(lastEntrustReply || lastOrderReply);
   setTimeout(() => closeDialogs(), 1500);
   if (rejected) {
     log(`⛔ سهم ردّت برفض على أمر ${symbol}: ${rejected}`, 'warn');
@@ -1240,18 +1267,19 @@ async function sellOrder({ symbol, qty, price, confirm, market }) {
     }
     if (!sideOk) throw new Error('مش متأكد إن التذكرة على "بيع" — اتلغى');
     // 4) إرسال + تأكيد (نفس مسار البيع التلقائي: زرار الإرسال الحقيقي + كلمة مرور التداول + فحص رد سهم)
-    orderWatchUntil = Date.now() + 40000; lastOrderReply = ''; pinJustAccepted = false;
+    orderWatchUntil = Date.now() + 40000; lastOrderReply = ''; lastEntrustReply = ''; pinJustAccepted = false;
     await submitOrder(sp, 'بيع');
     await confirmOrder();
     if (pinJustAccepted) {
       pinJustAccepted = false;
       await sleep(600);
-      orderWatchUntil = Date.now() + 20000; lastOrderReply = '';
+      orderWatchUntil = Date.now() + 20000; lastOrderReply = ''; lastEntrustReply = '';
       await submitOrder((await ticketPanel()) || sp, 'بيع');
       await confirmOrder();
     }
+    await retryIfTradeTimeout(sp, 'بيع');
     if (!(await verifySent(symbol))) throw new Error('ضغطت إرسال البيع بس مفيش طلب وصل لسهم' + (lastTicketWhy ? ' — سهم بتقول: ' + lastTicketWhy : ''));
-    const rej = orderRejection(lastOrderReply);
+    const rej = orderRejection(lastEntrustReply || lastOrderReply);
     if (rej) throw new Error('سهم رفضت الأمر: ' + rej);
     await pushShot(`بعد إرسال بيع ${qty} ${symbol}`);
     tg(`🔴 <b>أمر بيع من المنصة اتبعت لسهم</b>\n${symbol} | كمية ${qty} | ${how}\n` + (market ? '⏳ المفروض يتنفذ فوراً — اتأكد من محفظتك في سهم' : '(بيفضل معلق في سهم لحد ما السعر يوصله)'));
