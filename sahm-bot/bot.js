@@ -955,7 +955,8 @@ function sizeOrder(sig, quiet) {
     else if (!quiet) log(`نسبة من المحفظة: قيمة الحساب بالدولار مش معروفة — استخدام المبلغ الثابت ${C.amount}$`, 'warn');
   }
   // ما نطلبش أكتر من القوة الشرائية (صافي الأصول فيه قيمة الأسهم اللي معاك، مش كاش)
-  const bp = C.account && C.account.currency === 'USD' && isFinite(C.account.buyingPower) ? Number(C.account.buyingPower) : null;
+  // قراءة صفر للقوة الشرائية بتحصل وصفحة سهم لسه بتحمّل أو بعد بيع على طول (فلوس البيع لسه بتتحسب) — ما نعتمدهاش
+  const bp = C.account && C.account.currency === 'USD' && isFinite(C.account.buyingPower) && Number(C.account.buyingPower) > 0 ? Number(C.account.buyingPower) : null;
   let capped = false;
   if (bp != null && amount > bp * 0.98) { amount = Math.max(bp * 0.98, 0); capped = true; }
   const qty = Math.floor(amount / (C.orderType === 'limit' ? limit : sig.price * 1.01));
@@ -966,7 +967,7 @@ function sizeOrder(sig, quiet) {
 // بيرجّع رسالة لو الرصيد واضح إنه مش كفاية، و null لو كفاية أو لو الرصيد مش معروف (ساعتها الأمر بيتبعت عادي)
 function fundsProblem(sig) {
   const a = C.account;
-  if (!a || a.currency !== 'USD' || a.buyingPower == null || !isFinite(a.buyingPower)) return null;
+  if (!a || a.currency !== 'USD' || a.buyingPower == null || !isFinite(a.buyingPower) || Number(a.buyingPower) <= 0) return null;
   // الحجم بقى متقص على القوة الشرائية — نوقف بس لو مش كفاية لسهم واحد
   const { limit, qty } = sizeOrder(sig, true);
   if (qty >= 1) return null;
@@ -990,12 +991,17 @@ function orderRejection(reply) {
 // ---------- تنفيذ أمر شراء ----------
 async function placeBuy(sig) {
   const symbol = sig.symbol.toUpperCase();
-  const { limit, amount, qty, capped } = sizeOrder(sig);
+  let { limit, amount, qty, capped } = sizeOrder(sig);
+  if (qty < 1 && capped) {
+    // القوة الشرائية المتسجلة قليلة — نقراها من سهم تاني قبل ما نرفض (ممكن تكون قراءة قديمة)
+    const a = await readAccount().catch(() => null);
+    if (a && a.buyingPower > 0) { C.account = { ...C.account, ...a }; ({ limit, amount, qty, capped } = sizeOrder(sig)); log(`💰 قريت القوة الشرائية تاني: ${a.buyingPower}$`); }
+  }
   if (capped) log(`💰 المبلغ اتقص على القوة الشرائية: ${amount.toFixed(2)}$ (${qty} سهم)`, 'warn');
   // الهدف والوقف من المنصة بس (شريط الهدف/الوقف) — محسوبين من سعر الدخول (سعر الأمر)، ومتجاهلين أرقام المؤشر
   const tp = round(limit * (1 + (C.tpPct || 5) / 100));
   const sl = round(limit * (1 - (C.slPct || 3) / 100));
-  if (qty < 1) throw new Error(`المبلغ ${amount.toFixed(2)}$ أقل من سعر سهم واحد`);
+  if (qty < 1) throw new Error(`المبلغ ${amount.toFixed(2)}$ أقل من سعر سهم واحد (${limit}$)` + (capped ? ` — القوة الشرائية المتسجلة ${C.account && C.account.buyingPower}$` : ''));
 
   // ⚡ المسار السريع: لو التذكرة مفتوحة والسوق صح → على طول للتنفيذ
   const want = C.market === 'SA' ? 'SA' : 'US';
