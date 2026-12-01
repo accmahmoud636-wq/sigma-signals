@@ -243,6 +243,12 @@ label.l{font-size:11px;margin-bottom:4px}
         <div id="chEmpty" class="empty">مفيش صفقات مفتوحة — أول ما البوت يشتري سهم هيظهر هنا بالشارت والدخول والهدف والوقف</div>
       </div>
       <div style="display:flex;flex-direction:column;gap:12px;min-width:0">
+      <div class="card" id="spCard" style="padding:10px;border-color:rgba(249,115,22,.55)">
+        <div style="display:flex;align-items:center;gap:6px"><h2 style="margin:0;font-size:14px">⚡ انفجرت الآن</h2>
+          <span class="hint" style="font-size:10px">🔴 لايف · +6% في 15 د · فوليوم ×2</span>
+          <button class="pf-tab" id="spSnd" style="margin-inline-start:auto;padding:2px 7px;font-size:11px" onclick="spSound()" title="صوت لما سهم جديد ينفجر">🔕</button></div>
+        <div id="spBody" class="hint" style="margin-top:6px">جاري الفحص...</div>
+      </div>
       <div class="card" id="mvCard" style="padding:10px">
         <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap"><h2 style="margin:0;font-size:14px">🚀 أكتر الأسهم حركة</h2>
           <div style="display:flex;gap:3px;margin-inline-start:auto">
@@ -997,6 +1003,34 @@ async function loadMovers(){
   }catch(e){ el.innerHTML='<span style="color:var(--red)">⚠️ '+String(e.message).replace(/</g,'&lt;')+'</span>'; }
 }
 loadMovers(); setInterval(loadMovers, 60000);
+// ⚡ انفجرت الآن — بيتحدث كل 30 ثانية، والسهم الجديد بيتعلّم 🆕 (ومعاه صوت لو مفعّل)
+let SP_SEEN=null, SP_SND=false; try{ SP_SND=localStorage.getItem('sp_snd')==='1'; }catch(_){}
+function spSound(){ SP_SND=!SP_SND; try{localStorage.setItem('sp_snd',SP_SND?'1':'0');}catch(_){} $('spSnd').textContent=SP_SND?'🔔':'🔕'; if(SP_SND) spBeep(); }
+function spBeep(){ try{ const c=new (window.AudioContext||window.webkitAudioContext)(), o=c.createOscillator(), g=c.createGain(); o.frequency.value=880; o.connect(g); g.connect(c.destination); g.gain.setValueAtTime(.15,c.currentTime); g.gain.exponentialRampToValueAtTime(.001,c.currentTime+.35); o.start(); o.stop(c.currentTime+.35); }catch(_){} }
+async function loadSpikes(){
+  const el=$('spBody'); if(!el||document.hidden) return; $('spSnd').textContent=SP_SND?'🔔':'🔕';
+  try{
+    const r=await fetch('/api/bot/spikes',{headers:H}); const j=await r.json(); if(!r.ok) throw new Error(j.error||'فشل');
+    const esc=t=>String(t||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;');
+    const first=SP_SEEN===null; SP_SEEN=SP_SEEN||new Set(); let fresh=0;
+    if(!j.top.length){ el.innerHTML='مفيش سهم منفجر دلوقتي — بفحص لايف كل 5 ثواني.'; return; }
+    const pc=v=>v==null?'—':(v>=0?'+':'')+(+v).toFixed(1)+'%';
+    const col={pos:'#22c55e',neg:'#ef4444',neutral:'#eab308',none:'#94a3b8'};
+    el.innerHTML=j.top.map(x=>{ const isNew=!first&&!SP_SEEN.has(x.symbol); if(isNew) fresh++; SP_SEEN.add(x.symbol); const n=x.news;
+      return `<div style="border-top:1px solid var(--border2);padding:6px 0;${isNew?'background:rgba(249,115,22,.12);border-radius:6px':''}">
+        <div style="display:flex;align-items:center;gap:6px;direction:ltr;flex-wrap:wrap">${isNew?'<span style="font-size:11px">🆕</span>':''}<b style="font-family:var(--mono)">${esc(x.symbol)}</b>
+          <span class="m" style="font-size:12px">$${(+x.price).toFixed(x.price<1?4:2)}</span>
+          <span class="up m" style="font-size:12px;font-weight:700" title="آخر 15 دقيقة">${pc(x.m15)}</span>
+          <a href="https://www.tradingview.com/chart/?symbol=${esc(x.tv||x.symbol)}" target="_blank" rel="noopener" style="font-size:11px;text-decoration:none" title="شارت">📊</a>
+          <button class="pf-tab" style="margin-inline-start:auto;padding:2px 9px;font-size:11px;color:var(--green);border-color:var(--green)" onclick="moverBuy('${esc(x.symbol)}',${+x.price},'${n?n.tag:''}')">🛒 شراء</button></div>
+        <div class="m" style="font-size:10.5px;color:var(--muted2);direction:ltr;text-align:left">5د ${pc(x.m5)} · اليوم ${pc(x.day)} · فوليوم ×${(+x.rvol||0).toFixed(1)}</div>
+        ${n&&n.label?`<div style="font-size:10.5px;color:${col[n.tag]||'#94a3b8'}">${esc(n.label)}${n.title?' — '+esc(n.title).slice(0,70):''}</div>`:''}</div>`; }).join('')+
+      '<div class="hint" style="font-size:10px;margin-top:2px">آخر فحص '+new Date(j.at).toLocaleTimeString('ar-EG',{hour:'2-digit',minute:'2-digit',second:'2-digit'})+' · TradingView</div>';
+    if(fresh&&SP_SND) spBeep();
+  }catch(e){ el.innerHTML='<span style="color:var(--red)">⚠️ '+String(e.message).replace(/</g,'&lt;')+'</span>'; }
+}
+let spBusy=false; async function spTick(){ if(spBusy) return; spBusy=true; try{ await loadSpikes(); } finally{ spBusy=false; } }
+spTick(); setInterval(spTick, 5000);   // لايف: كل 5 ثواني طول ما الصفحة قدامك
 // الشموع بتتحدث كل 3 ثواني طول ما صفحة الصفقات مفتوحة وقدامك
 let chBusy=false;
 async function chTick(){ if(chBusy||document.hidden||!chSym) return; const pane=$('p-trade'); if(pane&&!pane.classList.contains('on')) return;
