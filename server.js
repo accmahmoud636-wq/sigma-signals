@@ -720,7 +720,8 @@ app.post('/api/login', async (req, res) => {
     if (user.expiresAt && new Date(user.expiresAt) < new Date())
       return res.status(403).json({ error: 'انتهى اشتراكك' });
     if (!user.password.startsWith('scrypt$')) user.password = hashPw(password);
-    user.token     = crypto.randomBytes(32).toString('hex');
+    // نفس الجلسة على أكتر من جهاز — تسجيل دخول جديد ما يطردش الجهاز التاني
+    if (!user.token) user.token = crypto.randomBytes(32).toString('hex');
     user.lastLogin = new Date();
     await user.save();
     res.json({ token: user.token, name: user.name, role: user.role, expiresAt: user.expiresAt });
