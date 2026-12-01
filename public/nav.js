@@ -11,12 +11,12 @@
     { href: '/settings.html', icon: '⚙️', label: 'حسابي', match: ['/settings', '/settings.html'] }
   ];
   var css = '' +
-    '.mm-nav{display:flex;gap:4px;align-items:center;padding:6px 14px;background:var(--bg2,#0d1017);border-bottom:1px solid var(--border,#1e2430);overflow-x:auto;position:sticky;top:0;z-index:50}' +
+    '.mm-nav{box-sizing:border-box;width:100%;max-width:100vw;display:flex;gap:4px;align-items:center;padding:6px 14px;background:var(--bg2,#0d1017);border-bottom:1px solid var(--border,#1e2430);overflow-x:auto;position:sticky;top:0;z-index:50}' +
     '.mm-nav a{display:inline-flex;align-items:center;gap:6px;padding:7px 14px;border-radius:8px;border:1px solid transparent;color:var(--muted2,#8a93a6);text-decoration:none;font-family:var(--ar,inherit);font-size:13px;font-weight:600;white-space:nowrap;transition:all .15s}' +
     '.mm-nav a:hover{color:var(--gold,#d4af37);border-color:var(--border2,#2a3242)}' +
     '.mm-nav a.on{color:var(--gold,#d4af37);border-color:var(--gold,#d4af37);background:rgba(212,175,55,.08)}' +
     '.mm-nav .mm-sp{flex:1}' +
-    '.mm-nav .mm-out{color:var(--red,#ff4d4d)}' +
+    '.mm-nav .mm-out{color:var(--red,#ff4d4d);flex-shrink:0}' +
     /* الروابط القديمة المكررة في هيدر كل صفحة */
     'header .nav,header .nav-links,#btn-bot,#btn-admin,.nav-tabs a[href],.mm-dup{display:none!important}' +
     '@media(max-width:600px){.mm-nav a{padding:6px 10px;font-size:12px}}';
