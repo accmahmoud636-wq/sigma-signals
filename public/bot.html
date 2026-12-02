@@ -560,9 +560,13 @@ async function load(form){
   S = await r.json(); renderStatus(); if (form) fillForm();
 }
 async function post(body, msg){
-  const r = await fetch('/api/bot/settings',{method:'POST',headers:H,body:JSON.stringify(body)});
-  if(!r.ok){toast('❌ خطأ في الحفظ');return false;}
-  S = await r.json(); renderStatus(); fillForm(); toast(msg || '✅ اتحفظ — هيتطبق على الإشارة الجاية'); return true;
+  // الشاشة بتتغير فوراً (من غير ما تستنى السيرفر) — ولو الحفظ فشل بترجع زي ما كانت
+  const prev = S; S = { ...S, ...body }; renderStatus(); toast('⏳ بيتحفظ...');
+  try {
+    const r = await fetch('/api/bot/settings',{method:'POST',headers:H,body:JSON.stringify(body)});
+    if(!r.ok) throw 0;
+    S = await r.json(); renderStatus(); fillForm(); toast(msg || '✅ اتحفظ — هيتطبق على الإشارة الجاية'); return true;
+  } catch(_) { S = prev; renderStatus(); fillForm(); toast('❌ خطأ في الحفظ — رجعت زي ما كانت'); return false; }
 }
 function setMarket(){
   const m=$('market').value;
