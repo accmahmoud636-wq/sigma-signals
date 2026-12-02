@@ -88,6 +88,7 @@ const SignalSchema = new mongoose.Schema({
   price:          { type: Number, required: true },
   sl:             Number,
   tp:             Number,
+  levelsFromAlert: Boolean,   // الهدف والوقف جايين من المؤشر نفسه (مش الافتراضي 5% / 2%)
   currentPrice:   Number,
   priceSession:   { type: String, default: null },
   strategy:       { type: String, default: 'TradingView' },
@@ -136,6 +137,8 @@ const BotSettingsSchema = new mongoose.Schema({
   fundAccount:{ type: String,  default: '' },       // رقم المحفظة في سهم (مثلاً 800906239) // market أمر سوق / limit محدد     // سعر المحدد فوق الإشارة %
   tpPct:      { type: Number,  default: 5 },
   slPct:      { type: Number,  default: 3 },
+  tpSource:   { type: String,  default: 'signal' },  // signal = الهدف والوقف من المؤشر / settings = النسب اللي هنا
+  tpTolPct:   { type: Number,  default: 1.5 },       // سماحية الهدف: يبيع لو السعر وصل قبل الهدف بالنسبة دي
   trailOn:    { type: Boolean, default: false },   // هدف متحرك (Trailing)
   newsFilter: { type: Boolean, default: true },    // skip signals with dilution/distress news
   trailStart: { type: Number,  default: 5 },       // يبدأ لما الربح يوصل %
@@ -843,6 +846,7 @@ app.post('/webhook', express.text({ type: () => true, limit: '64kb' }), async (r
       action:       data.action.toUpperCase(),
       price:        entry,
       sl, tp,
+      levelsFromAlert: parseFloat(data.tp) > 0 && parseFloat(data.sl) > 0,
       currentPrice: entry,
       strategy:     data.strategy || 'TradingView',
       priceSession: session,
@@ -1047,6 +1051,8 @@ app.post('/api/bot/settings', auth, adminOnly, async (req, res) => {
       fundAccount: typeof b.fundAccount === 'string' ? b.fundAccount.replace(/\D/g, '').slice(0, 15) : undefined,
       tpPct:     num(b.tpPct, 0.1, 100),
       slPct:     num(b.slPct, 0.1, 100),
+      tpSource:  ['signal','settings'].includes(b.tpSource) ? b.tpSource : undefined,
+      tpTolPct:  num(b.tpTolPct, 0, 20),
       trailOn:   bool(b.trailOn),
       newsFilter: bool(b.newsFilter),
       trailStart: num(b.trailStart, 0, 100),
@@ -1232,7 +1238,9 @@ async function mergeOpenPositions() {
     if (!(qty > 0)) continue;
     const entry = roundPx(g.reduce((a, o) => a + (Number(o.entry) || 0) * (Number(o.qty) || 0), 0) / qty);
     const tpPct = Number(st.tpPct) || 5, slPct = Number(st.slPct) || 3;
-    const set = { qty, entry, tp: roundPx(entry * (1 + tpPct / 100)), sl: roundPx(entry * (1 - slPct / 100)), mergedCount: g.length, mergedAt: new Date(), tries: 0 };
+    // هدف ووقف المؤشر مستويات على الشارت — بيفضلوا زي ما هما بعد الدمج
+    const keep = base.tpSrc === 'signal' && base.tp > entry && base.sl < entry;
+    const set = { qty, entry, tp: keep ? base.tp : roundPx(entry * (1 + tpPct / 100)), sl: keep ? base.sl : roundPx(entry * (1 - slPct / 100)), mergedCount: g.length, mergedAt: new Date(), tries: 0 };
     const halfSold = g.reduce((a, o) => a + (Number(o.halfSold) || 0), 0);
     if (halfSold) { set.halfSold = halfSold; set.halfPnl = g.reduce((a, o) => a + (Number(o.halfPnl) || 0), 0); }
     await col.updateOne({ _id: base._id, status: 'open' }, { $set: set });
@@ -1245,7 +1253,7 @@ app.get('/api/bot/positions', auth, adminOnly, async (req, res) => {
   try {
     await mergeOpenPositions().catch((e) => console.log('mergeOpenPositions: ' + e.message));
     const open = await mongoose.connection.collection('botpositions')
-      .find({ status: { $in: ['open', 'closing', 'selling'] } }).sort({ openedAt: -1 }).limit(20).toArray();
+      .find({ status: { $in: ['pending', 'open', 'closing', 'selling'] } }).sort({ openedAt: -1 }).limit(20).toArray();
     res.json(open);
   } catch(e) { res.status(500).json({ error: e.message }); }
 });
