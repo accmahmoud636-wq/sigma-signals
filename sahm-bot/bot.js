@@ -538,7 +538,7 @@ async function checkPending(col) {
       freeBy[k] -= q;
       const entry = Number(h.costPrice) || p.entry;
       // هدف ووقف المؤشر = مستويات ثابتة على الشارت (بيفضلوا زي ما هما) — نسب المنصة بتتحسب من سعر التنفيذ الحقيقي
-      const sig = p.tpSrc === 'signal' && p.tp > entry && p.sl > 0 && p.sl < entry;
+      const sig = (p.tpSrc === 'signal' || p.tpSrc === 'manual') && p.tp > entry && p.sl > 0 && p.sl < entry;
       const tp = sig ? p.tp : round(entry * (1 + (C.tpPct || 5) / 100)), sl = sig ? p.sl : round(entry * (1 - (C.slPct || 3) / 100));
       const pc = (x) => ((x / entry - 1) * 100).toFixed(1);
       await col.updateOne({ _id: p._id }, { $set: { status: 'open', qty: q, entry, tp, sl, filledAt: new Date() } });
@@ -593,7 +593,7 @@ async function mergeSameSymbol(col) {
     const h = holds && holds.find((x) => String(x.stockCode).toUpperCase() === base.symbol);
     if (h && Number(h.costPrice) > 0 && Math.abs(Number(h.currentAmount || h.enableAmount || 0) - qty) < 1) entry = Number(h.costPrice);
     entry = round(entry);
-    const keep = base.tpSrc === 'signal' && base.tp > entry && base.sl < entry;   // مستويات المؤشر بتفضل زي ما هي
+    const keep = (base.tpSrc === 'signal' || base.tpSrc === 'manual') && base.tp > entry && base.sl < entry;   // مستويات المؤشر بتفضل زي ما هي
     const tp = keep ? base.tp : round(entry * (1 + (C.tpPct || 5) / 100)), sl = keep ? base.sl : round(entry * (1 - (C.slPct || 3) / 100));
     const halfSold = g.reduce((a, o) => a + (Number(o.halfSold) || 0), 0);
     const halfPnl = g.reduce((a, o) => a + (Number(o.halfPnl) || 0), 0);
