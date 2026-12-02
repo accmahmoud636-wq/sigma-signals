@@ -631,10 +631,12 @@ function canRetry(s){ const t=s.tradeResult||{}, p=s.position;
 async function retryBuy(id){
   const s=TR.find(x=>x._id===id); if(!s) return;
   const t=s.tradeResult||{}, def=s.price||t.limit||'';
-  const v=prompt(`🔁 إعادة طلب شراء ${s.symbol}\nالسعر اللي هيتبعت للبوت (أمر محدد):\n(لو الأمر القديم لسه معلّق في سهم، الغيه الأول عشان ما يتنفذوش الاتنين)`, def);
+  const v=prompt(`🔁 إعادة طلب شراء ${s.symbol}${s.levelsFromAlert?`\n🎯 ${s.tp} | 🛑 ${s.sl} (من المؤشر)`:''}\nالسعر اللي هيتبعت للبوت (أمر محدد):\n(لو الأمر القديم لسه معلّق في سهم، الغيه الأول عشان ما يتنفذوش الاتنين)`, def);
   if(v===null) return; const price=Number(v); if(!(price>0)) return toast('⚠️ سعر غير صحيح');
   if(!S.dryRun && !confirm(`البوت على التنفيذ الحقيقي — هيشتري ${s.symbol} بأمر محدد عند ${price}. متأكد؟`)) return;
-  const r=await fetch('/api/admin/signals',{method:'POST',headers:H,body:JSON.stringify({symbol:s.symbol,action:'BUY',price,strategy:(s.strategy||'Manual')+' 🔁'})});
+  // نفس هدف ووقف المؤشر بتوع الإشارة الأصلية (مش النسب الافتراضية)
+  const lv = s.levelsFromAlert && s.tp>price && s.sl>0 && s.sl<price ? {tp:s.tp, sl:s.sl, levelsFromAlert:true} : {};
+  const r=await fetch('/api/admin/signals',{method:'POST',headers:H,body:JSON.stringify({symbol:s.symbol,action:'BUY',price,strategy:String(s.strategy||'Manual').replace(/( 🔁)+$/,'')+' 🔁',...lv})});
   toast(r.ok?'🔁 الطلب اتبعت للبوت تاني — تابع السجل':'❌ فشل الإرسال'); setTimeout(loadTrades,3000);
 }
 function filt(el){ document.querySelectorAll('.tab').forEach(t=>t.classList.remove('on')); el.classList.add('on'); F=el.dataset.f; renderTrades(); }
