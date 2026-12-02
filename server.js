@@ -975,12 +975,13 @@ app.delete('/api/admin/signals', auth, adminOnly, async (req, res) => {
 app.post('/api/admin/signals', auth, adminOnly, async (req, res) => {
   try {
     const { symbol, action, price, sl, tp, strategy } = req.body;
+    const fromInd = req.body.levelsFromAlert === true && parseFloat(tp) > 0 && parseFloat(sl) > 0;   // إعادة طلب بنفس هدف ووقف المؤشر
     const entry = parseFloat(price);
     const slVal = parseFloat(sl) || parseFloat((entry * 0.98).toFixed(4));
     const tpVal = parseFloat(tp) || parseFloat((entry * 1.05).toFixed(4));
     const signal = await Signal.create({
       symbol: symbol.toUpperCase(), action: action.toUpperCase(),
-      price: entry, sl: slVal, tp: tpVal,
+      price: entry, sl: slVal, tp: tpVal, levelsFromAlert: fromInd,
       strategy: strategy || 'Manual', status: 'open', receivedAt: new Date()
     });
     res.json({ ok: true, signal });
@@ -1271,7 +1272,7 @@ async function mergeOpenPositions() {
     const entry = roundPx(g.reduce((a, o) => a + (Number(o.entry) || 0) * (Number(o.qty) || 0), 0) / qty);
     const tpPct = Number(st.tpPct) || 5, slPct = Number(st.slPct) || 3;
     // هدف ووقف المؤشر مستويات على الشارت — بيفضلوا زي ما هما بعد الدمج
-    const keep = base.tpSrc === 'signal' && base.tp > entry && base.sl < entry;
+    const keep = (base.tpSrc === 'signal' || base.tpSrc === 'manual') && base.tp > entry && base.sl < entry;
     const set = { qty, entry, tp: keep ? base.tp : roundPx(entry * (1 + tpPct / 100)), sl: keep ? base.sl : roundPx(entry * (1 - slPct / 100)), mergedCount: g.length, mergedAt: new Date(), tries: 0 };
     const halfSold = g.reduce((a, o) => a + (Number(o.halfSold) || 0), 0);
     if (halfSold) { set.halfSold = halfSold; set.halfPnl = g.reduce((a, o) => a + (Number(o.halfPnl) || 0), 0); }
@@ -1409,6 +1410,7 @@ app.post('/api/bot/positions/:id/levels', auth, adminOnly, async (req, res) => {
     if (sl != null) { if (!(sl > 0)) return res.status(400).json({ error: 'sl' }); set.sl = sl; }
     if (!Object.keys(set).length) return res.status(400).json({ error: 'nothing' });
     set.levelsEditedAt = new Date();
+    set.tpSrc = 'manual';   // مستويات حطيتها بإيدك — البوت ما يعيدش حسابها لما الأمر يتنفذ
     const r = await mongoose.connection.collection('botpositions').findOneAndUpdate(
       { _id: new mongoose.Types.ObjectId(req.params.id), status: { $in: ['open', 'pending'] } }, { $set: set }, { returnDocument: 'after' });
     const doc = r && (r.value !== undefined ? r.value : r);
@@ -1628,7 +1630,7 @@ app.get('/api/bot/trades', auth, adminOnly, async (req, res) => {
   try {
     const list = await Signal.find({ 'tradeResult.broker': 'sahm' })
       .sort({ 'tradeResult.at': -1 }).limit(50)
-      .select('symbol price tp sl status strategy receivedAt tradeResult closePrice currentPrice').lean();
+      .select('symbol price tp sl levelsFromAlert status strategy receivedAt tradeResult closePrice currentPrice').lean();
     // نربط كل شراء بصفقته في البوت (التنفيذ الفعلي + البيع + الربح)
     const ids = list.map((s) => s._id);
     const pos = await mongoose.connection.collection('botpositions').find({ signalId: { $in: ids } }).toArray();
