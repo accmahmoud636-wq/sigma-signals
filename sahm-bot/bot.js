@@ -13,7 +13,7 @@ const mongoose = require('mongoose');
 const { chromium } = require('playwright');
 
 // الإعدادات بتتقرا من منصة MILLIONAIRE (صفحة 🤖 بوت سهم) قبل كل إشارة
-const DEFAULTS = { paused: false, dryRun: true, amount: 100, offsetPct: 0.5, tpPct: 5, slPct: 3, tradePin: '', trailOn: false, trailStart: 5, trailPct: 2, newsFilter: true,
+const DEFAULTS = { paused: false, dryRun: true, amount: 100, offsetPct: 0.5, tpPct: 5, slPct: 3, tpSource: 'signal', tpTolPct: 1.5, tradePin: '', trailOn: false, trailStart: 5, trailPct: 2, newsFilter: true,
                    minPrice: 3, maxPrice: 5, maxPerDay: 5, session: '', broker: 'sahm',
                    sizeMode: 'fixed', sizePct: 10, market: 'US', orderType: 'market', fundAccount: '', dailyProfitTarget: 0, dailyLossLimit: 0, autoBracket: true };
 let C = { ...DEFAULTS };
@@ -537,10 +537,12 @@ async function checkPending(col) {
       const q = Math.min(avail, Number(p.qty) || avail);
       freeBy[k] -= q;
       const entry = Number(h.costPrice) || p.entry;
-      // الهدف والوقف من سعر التنفيذ الحقيقي
-      const tp = round(entry * (1 + (C.tpPct || 5) / 100)), sl = round(entry * (1 - (C.slPct || 3) / 100));
+      // هدف ووقف المؤشر = مستويات ثابتة على الشارت (بيفضلوا زي ما هما) — نسب المنصة بتتحسب من سعر التنفيذ الحقيقي
+      const sig = p.tpSrc === 'signal' && p.tp > entry && p.sl > 0 && p.sl < entry;
+      const tp = sig ? p.tp : round(entry * (1 + (C.tpPct || 5) / 100)), sl = sig ? p.sl : round(entry * (1 - (C.slPct || 3) / 100));
+      const pc = (x) => ((x / entry - 1) * 100).toFixed(1);
       await col.updateOne({ _id: p._id }, { $set: { status: 'open', qty: q, entry, tp, sl, filledAt: new Date() } });
-      tgButtons(`✅ <b>اتنفذ فعلاً: ${p.symbol}</b> — ${q} سهم @ ${entry}\n🎯 ${tp} (+${C.tpPct || 5}%) | 🛑 ${sl} (-${C.slPct || 3}%)`, posButtons(p._id));
+      tgButtons(`✅ <b>اتنفذ فعلاً: ${p.symbol}</b> — ${q} سهم @ ${entry}\n🎯 ${tp} (+${pc(tp)}%) | 🛑 ${sl} (${pc(sl)}%)${sig ? ' — من المؤشر' : ''}`, posButtons(p._id));
     } else if (p.status === 'pending' && age > 15) {
       // مش تحذير: أمر الليمت لسه قاعد في سهم مستني السعر — البوت متابعه لحد 6 ساعات
       await col.updateOne({ _id: p._id }, { $set: { status: 'unfilled' } });
@@ -591,14 +593,15 @@ async function mergeSameSymbol(col) {
     const h = holds && holds.find((x) => String(x.stockCode).toUpperCase() === base.symbol);
     if (h && Number(h.costPrice) > 0 && Math.abs(Number(h.currentAmount || h.enableAmount || 0) - qty) < 1) entry = Number(h.costPrice);
     entry = round(entry);
-    const tp = round(entry * (1 + (C.tpPct || 5) / 100)), sl = round(entry * (1 - (C.slPct || 3) / 100));
+    const keep = base.tpSrc === 'signal' && base.tp > entry && base.sl < entry;   // مستويات المؤشر بتفضل زي ما هي
+    const tp = keep ? base.tp : round(entry * (1 + (C.tpPct || 5) / 100)), sl = keep ? base.sl : round(entry * (1 - (C.slPct || 3) / 100));
     const halfSold = g.reduce((a, o) => a + (Number(o.halfSold) || 0), 0);
     const halfPnl = g.reduce((a, o) => a + (Number(o.halfPnl) || 0), 0);
     const set = { qty, entry, tp, sl, mergedCount: g.length, mergedAt: new Date(), tries: 0 };
     if (halfSold) { set.halfSold = halfSold; set.halfPnl = halfPnl; }
     await col.updateOne({ _id: base._id }, { $set: set });
     await col.updateMany({ _id: { $in: rest.map((o) => o._id) } }, { $set: { status: 'merged', mergedInto: base._id, closedAt: new Date() } });
-    tgButtons(`🔗 <b>دمج صفقات ${base.symbol}</b> (${g.length} صفقات)\nالكمية ${qty} | متوسط الدخول ${entry}\n🎯 ${tp} (+${C.tpPct || 5}%) | 🛑 ${sl} (-${C.slPct || 3}%) — البيع هيكون للكمية كلها`, posButtons(base._id));
+    tgButtons(`🔗 <b>دمج صفقات ${base.symbol}</b> (${g.length} صفقات)\nالكمية ${qty} | متوسط الدخول ${entry}\n🎯 ${tp} | 🛑 ${sl} — البيع هيكون للكمية كلها`, posButtons(base._id));
     log(`🔗 دمج ${g.length} صفقات ${base.symbol}: ${qty} سهم @ ${entry}`);
   }
 }
@@ -644,7 +647,7 @@ async function monitorPositions() {
       if (trailing) await col.updateOne({ _id: p._id }, { $set: { trailStop: round(Math.max(tStop, p.sl || 0)) } });
       if (px != null && trailing && px <= tStop && px > p.entry * 0.98) reason = `📈 هدف متحرك (القمة ${round(peak)})`;
       else if (px != null && p.sl && px <= p.sl) reason = '🛑 الوقف';
-    } else if (px != null && p.tp && px >= p.tp) reason = '🎯 الهدف +' + (C.tpPct || 5) + '%';
+    } else if (px != null && p.tp && px >= p.tp * (1 - (Number(C.tpTolPct) || 0) / 100)) reason = px >= p.tp ? '🎯 الهدف' : `🎯 الهدف (سماحية ${C.tpTolPct}% — وصل ${px} والهدف ${p.tp})`;
     else if (px != null && p.sl && px <= p.sl) reason = '🛑 الوقف';
     // البيع على الهدف أو الوقف بس — تنبيه "الهدف الأول" بتاع المؤشر مش بيبيع (عشان نوصل لـ 5%)
     // حماية من سعر غلط لحظي: قفزة أكتر من 10% عن آخر سعر مش بتنفّذ بيع إلا لو اتكررت في قراءة تانية
@@ -999,8 +1002,12 @@ async function placeBuy(sig) {
   }
   if (capped) log(`💰 المبلغ اتقص على القوة الشرائية: ${amount.toFixed(2)}$ (${qty} سهم)`, 'warn');
   // الهدف والوقف من المنصة بس (شريط الهدف/الوقف) — محسوبين من سعر الدخول (سعر الأمر)، ومتجاهلين أرقام المؤشر
-  const tp = round(limit * (1 + (C.tpPct || 5) / 100));
-  const sl = round(limit * (1 - (C.slPct || 3) / 100));
+  // الهدف والوقف: من المؤشر (مستويات الموجة) لو الإعداد كده والأرقام منطقية — وإلا من نسب المنصة
+  const sTp = Number(sig.tp), sSl = Number(sig.sl);
+  const useSig = C.tpSource !== 'settings' && sig.levelsFromAlert === true && sTp > limit && sSl > 0 && sSl < limit;
+  let tp = round(limit * (1 + (C.tpPct || 5) / 100));
+  let sl = round(limit * (1 - (C.slPct || 3) / 100));
+  if (useSig) { tp = round(sTp); sl = round(sSl); }
   if (qty < 1) throw new Error(`المبلغ ${amount.toFixed(2)}$ أقل من سعر سهم واحد (${limit}$)` + (capped ? ` — القوة الشرائية المتسجلة ${C.account && C.account.buyingPower}$` : ''));
 
   // ⚡ المسار السريع: لو التذكرة مفتوحة والسوق صح → على طول للتنفيذ
@@ -1021,7 +1028,7 @@ async function placeBuy(sig) {
   await (await priceField(panel)).fill(String(limit));
   await (await qtyField(panel)).fill(String(qty));
   const fillSec = ((Date.now() - t0) / 1000).toFixed(1);
-  const info = { symbol, limit, qty, tp, sl, mkt: false, session: sess, sessionOpts: [sess], newFields: [], fillSec };
+  const info = { symbol, limit, qty, tp, sl, tpSrc: useSig ? 'signal' : 'settings', mkt: false, session: sess, sessionOpts: [sess], newFields: [], fillSec };
 
   // فحص المحفظة حتى في التجربة — عشان التجربة تثبت إن الحقيقي هيروح على المحفظة الصح
   info.fund = await assertRealFund(panel);
@@ -1686,7 +1693,7 @@ async function handle(sig, Signals) {
     if (r.status === 'sent') { st.trades++; st.symbols.push(sig.symbol); saveState(st); }
     // حتى لو سهم ردّت برفض بنسجّل المركز "rejected" — لو اتضح إنه اتنفذ، فحص التنفيذ هيفتحه ويراقبه عادي
     if (r.status === 'sent' || r.status === 'rejected') await mongoose.connection.collection('botpositions').insertOne({
-      symbol: r.symbol, qty: r.qty, entry: r.limit, tp: r.tp, sl: r.sl, signalId: sig._id,
+      symbol: r.symbol, qty: r.qty, entry: r.limit, tp: r.tp, sl: r.sl, tpSrc: r.tpSrc, signalId: sig._id,
       market: C.market === 'SA' ? 'SA' : 'US', status: r.status === 'sent' ? 'pending' : 'rejected', openedAt: new Date(), orderPrice: r.limit });
     await Signals.updateOne({ _id: sig._id }, { $set: { tradeResult: { broker: 'sahm', ...r, at: new Date() } } });
     if (r.status === 'rejected') return tg(`⛔ <b>سهم رفضت أمر الشراء: ${r.symbol}</b>\n${r.reason}\nكمية ${r.qty} | محدد $${r.limit}`, 'warn');
