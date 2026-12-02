@@ -2,6 +2,7 @@ const express  = require('express');
 const http     = require('http');
 const path     = require('path');
 const crypto   = require('crypto');
+const zlib     = require('zlib');
 const mongoose = require('mongoose');
 const https    = require('https');
 const { startEmailImporter } = require('./emailImporter');
@@ -29,11 +30,25 @@ app.use((req, res, next) => {
   const j = res.json.bind(res);
   res.json = (b) => {
     try { if (b && typeof b === 'object' && !Array.isArray(b)) for (const k of ['error', 'msg', 'message', 'label']) if (typeof b[k] === 'string') b[k] = formalSrv(b[k]); } catch (e) {}
+    // ضغط gzip للردود الكبيرة — بيقلل حجم البيانات اللي بتتنقل 70-90%
+    try {
+      if (/\bgzip\b/.test(req.headers['accept-encoding'] || '') && !res.headersSent) {
+        const raw = JSON.stringify(b);
+        if (raw && raw.length > 1400) {
+          res.set({ 'Content-Type': 'application/json; charset=utf-8', 'Content-Encoding': 'gzip', 'Vary': 'Accept-Encoding' });
+          return res.end(zlib.gzipSync(raw, { level: 5 }));
+        }
+      }
+    } catch (e) {}
     return j(b);
   };
   next();
 });
-app.use(express.static(path.join(__dirname, 'public')));
+// الملفات الثابتة: HTML دايماً يتأكد من آخر نسخة (304 لو ما اتغيرش) — والباقي بيتخزن في المتصفح 10 دقايق
+app.use(express.static(path.join(__dirname, 'public'), {
+  etag: true,
+  setHeaders: (res, fp) => { res.setHeader('Cache-Control', /\.html?$/.test(fp) ? 'no-cache' : 'public, max-age=600'); }
+}));
 
 // ─── MongoDB ───────────────────────────────────
 const MONGO_URI = (process.env.MONGO_URI || '').trim();
@@ -681,6 +696,11 @@ async function updateCurrentPrices() {
 
 mongoose.connection.once('open', () => {
   initAdmin();
+  // فهارس لكل الاستعلامات اللي المنصة بتعملها كل ثواني — من غيرها قاعدة البيانات بتقرا الجدول كله كل مرة
+  const ix = (c, spec) => mongoose.connection.collection(c).createIndex(spec).catch((e) => console.log('index ' + c + ': ' + e.message));
+  ix('signals', { receivedAt: -1 }); ix('signals', { 'tradeResult.broker': 1, 'tradeResult.at': -1 });
+  ix('botpositions', { status: 1, openedAt: -1 }); ix('botpositions', { signalId: 1 }); ix('botpositions', { symbol: 1, status: 1 }); ix('botpositions', { closedAt: -1 });
+  ix('botlogs', { at: -1 }); ix('sahmorders', { symbol: 1, side: 1, time: -1 }); ix('sahmorders', { market: 1, time: -1 }); ix('webhooklogs', { at: -1 }); ix('users', { token: 1 });
   getBotSettings().then(setTelegramFromSettings).catch(() => {});
   updateCurrentPrices();
   setInterval(updateCurrentPrices, 60000);
@@ -698,10 +718,18 @@ mongoose.connection.once('open', () => {
 });
 
 // ─── Auth ──────────────────────────────────────
+// كاش للجلسات في الذاكرة (30 ث) — من غير كده كل طلب كان بيستنى رحلة لقاعدة البيانات قبل ما يبدأ
+const authCache = new Map();
+const authCacheClear = () => authCache.clear();
 async function auth(req, res, next) {
   const token = req.headers['x-auth-token'];
   if (!token) return res.status(401).json({ error: 'غير مصرح' });
-  const user = await User.findOne({ token, active: true });
+  const hit = authCache.get(token);
+  let user = hit && Date.now() - hit.at < 30000 ? hit.user : null;
+  if (!user) {
+    user = await User.findOne({ token, active: true });
+    if (user) authCache.set(token, { user, at: Date.now() }); else authCache.delete(token);
+  }
   if (!user) return res.status(401).json({ error: 'جلسة منتهية' });
   if (user.expiresAt && new Date(user.expiresAt) < new Date())
     return res.status(403).json({ error: 'انتهى الاشتراك' });
@@ -734,6 +762,7 @@ app.post('/api/login', async (req, res) => {
 app.post('/api/logout', auth, async (req, res) => {
   req.user.token = null;
   await req.user.save();
+  authCacheClear();
   res.json({ ok: true });
 });
 
@@ -754,7 +783,8 @@ app.put('/api/me/password', auth, async (req, res) => {
 app.get('/api/signals', auth, async (req, res) => {
   const query = { receivedAt: { $gte: req.user.createdAt || new Date(0) } };
   if (req.user.role === 'admin') delete query.receivedAt;
-  const signals = await Signal.find(query).sort({ receivedAt: -1 }).limit(500);
+  const lim = Math.min(500, Math.max(1, parseInt(req.query.limit) || 500));
+  const signals = await Signal.find(query).sort({ receivedAt: -1 }).limit(lim).lean();
   res.json(signals);
 });
 
@@ -926,12 +956,14 @@ app.put('/api/admin/users/:id', auth, adminOnly, async (req, res) => {
     if (password) update.password = hashPw(password);
     if (name)     update.name = name;
     await User.findByIdAndUpdate(req.params.id, update);
+    authCacheClear();
     res.json({ ok: true });
   } catch(e) { res.status(500).json({ error: e.message }); }
 });
 
 app.delete('/api/admin/users/:id', auth, adminOnly, async (req, res) => {
   await User.findByIdAndDelete(req.params.id);
+  authCacheClear();
   res.json({ ok: true });
 });
 
@@ -1251,7 +1283,8 @@ async function mergeOpenPositions() {
 // صفقات البوت المفتوحة (للشارت)
 app.get('/api/bot/positions', auth, adminOnly, async (req, res) => {
   try {
-    await mergeOpenPositions().catch((e) => console.log('mergeOpenPositions: ' + e.message));
+    // الدمج مرة كل 20 ثانية بالكتير (مش مع كل تحديث للصفحة)
+    if (Date.now() - (global._mergeAt || 0) > 20000) { global._mergeAt = Date.now(); mergeOpenPositions().catch((e) => console.log('mergeOpenPositions: ' + e.message)); }
     const open = await mongoose.connection.collection('botpositions')
       .find({ status: { $in: ['pending', 'open', 'closing', 'selling'] } }).sort({ openedAt: -1 }).limit(20).toArray();
     res.json(open);
