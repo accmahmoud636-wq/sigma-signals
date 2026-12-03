@@ -159,6 +159,17 @@ label.l{font-size:11px;margin-bottom:4px}
 .ov-box{position:absolute;border:1px dashed;box-sizing:border-box}
 .ov-lbl{position:absolute;font:12px var(--mono);padding:4px 8px;border-radius:6px;color:#000;white-space:nowrap;direction:ltr;font-weight:700;box-shadow:0 2px 8px rgba(0,0,0,.5)}
 .ov-zone{position:absolute;box-sizing:border-box}
+/* أوامر الهدف/الوقف على الشارت (زي TradingView): اسحب لفوق/لتحت — ✕ للإلغاء */
+.ord-tag{position:absolute;right:66px;height:22px;display:flex;align-items:stretch;pointer-events:auto;cursor:ns-resize;border:1px solid;border-radius:5px;background:rgba(10,14,22,.92);font:11.5px var(--mono);direction:ltr;box-shadow:0 2px 10px rgba(0,0,0,.55);user-select:none;z-index:6}
+.ord-tag>span{display:flex;align-items:center;padding:0 7px;white-space:nowrap}
+.ord-tag .ot-h{color:#000;font-weight:800;font-family:var(--ar)}
+.ord-tag .ot-p{color:#fff;font-weight:700}
+.ord-tag .ot-v{color:var(--muted2);border-left:1px solid rgba(255,255,255,.12)}
+.ord-tag .ot-x{cursor:pointer;color:#fff;border-left:1px solid rgba(255,255,255,.15);font-size:12px}
+.ord-tag .ot-x:hover{background:#ef4444}
+.ord-tag.drag{box-shadow:0 0 0 2px #fff,0 2px 12px rgba(0,0,0,.6)}
+.ord-add{position:absolute;right:66px;pointer-events:auto;cursor:pointer;font:11.5px var(--ar);font-weight:700;padding:3px 9px;border-radius:5px;border:1px dashed;background:rgba(10,14,22,.85);z-index:6}
+.ord-add:hover{background:rgba(255,255,255,.08)}
 #chGrid{display:none;grid-template-columns:repeat(auto-fit,minmax(380px,1fr));gap:8px;margin-top:6px}
 #chCard.full #chGrid{grid-template-columns:repeat(2,1fr)}
 .gc{border:1px solid var(--border2);border-radius:8px;background:#0b1220;overflow:hidden}
@@ -1177,8 +1188,38 @@ function chOverlay(){
       h+=`<div class="ov-lbl" style="left:${Math.min(xa,xb)}px;top:${up?Math.min(ya,yb)-(q?70:50):Math.max(ya,yb)+4}px;background:rgb(${col});${up?'':'color:#fff'}"><div>${pct>=0?'+':''}${pct.toFixed(2)}% (${diff>=0?'+':''}${chFp(diff)}$)</div><div style="unicode-bidi:plaintext;direction:rtl">${Math.abs(bars)} شمعة — ${Math.abs(mins)>=60?(Math.abs(mins)/60).toFixed(1)+' ساعة':Math.abs(mins)+' دقيقة'}</div>${q?`<div style="unicode-bidi:plaintext;direction:rtl">ربح ${q} سهم: <bdi dir="ltr">${diff>=0?'+':'-'}$${Math.abs(diff*q).toFixed(2)}</bdi></div>`:''}</div>`;
     }
   }
+  // 🎯🛑 أوامر الهدف والوقف (تتسحب وتتلغي من على الشارت)
+  if(pos&&pos.entry){
+    const E=+pos.entry, Q=+pos.qty||0, half=Math.floor(Q/2);
+    const tags=[['tp1','#16a34a','🎯 هدف 1'],['tp','#22c55e',(pos.tp1||pos.tp1Done)?'🎯 هدف 2':'🎯 هدف'],['sl','#ef4444','🛑 وقف']];
+    for(const [k,col,name] of tags){ const ln=lvl[k]; if(!ln) continue; const pr=+ln.options().price, y=cs.priceToCoordinate(pr); if(y==null) continue;
+      const q=k==='tp1'?half:(k==='tp'&&pos.tp1&&!pos.tp1Done?Q-half:Q), d=(pr-E)*q, pc=(pr/E-1)*100;
+      h+=`<div class="ord-tag${drag===k?' drag':''}" data-k="${k}" style="top:${y-11}px;border-color:${col}" title="اسحب لفوق/لتحت عشان تغيّر السعر — ✕ للإلغاء"><span class="ot-h" style="background:${col};${k==='sl'?'color:#fff':''}">${name}</span><span class="ot-p">${fmtP(pr)}</span><span class="ot-v" style="color:${d>=0?'#4ade80':'#f87171'}">${pc>=0?'+':''}${pc.toFixed(1)}% · ${d>=0?'+':'-'}$${Math.abs(d).toFixed(2)}${q?' · '+q:''}</span><span class="ot-x" data-x="${k}" title="إلغاء">✕</span></div>`; }
+    const yE=cs.priceToCoordinate(E);
+    if(yE!=null){
+      if(pos.ext) h+=`<div class="ord-add" style="top:${yE-34}px;color:#22c55e;border-color:#22c55e" data-add="ext">+ 🎯 هدف ووقف</div>`;
+      else {
+        if(!pos.tp&&!S.trailOn) h+=`<div class="ord-add" style="top:${yE-34}px;color:#22c55e;border-color:#22c55e" data-add="tp">+ 🎯 هدف</div>`;
+        if(!pos.sl) h+=`<div class="ord-add" style="top:${yE+12}px;color:#ef4444;border-color:#ef4444" data-add="sl">+ 🛑 وقف</div>`;
+      }
+    }
+  }
   ov.innerHTML=h;
 }
+// إضافة / إلغاء هدف أو وقف من على الشارت
+async function lvlSave(body,msg){
+  const pos=CHP.find(x=>x.symbol===chSym); if(!pos||!pos._id) return;
+  try{ const r=await fetch('/api/bot/positions/'+pos._id+'/levels',{method:'POST',headers:{...H,'Content-Type':'application/json'},body:JSON.stringify(body)});
+    const j=await r.json().catch(()=>({})); if(!r.ok) throw new Error(j.error||r.status); toast(msg); }
+  catch(e){ toast('❌ ما اتحفظش: '+e.message); }
+  await loadPositions(); loadChart(false);
+}
+function lvlAdd(k){ const pos=CHP.find(x=>x.symbol===chSym); if(!pos) return; if(k==='ext') return lvlSetup(pos.symbol);
+  const E=+pos.entry, pr=+fmtP(k==='tp'?E*(1+(+S.tpPct||10)/100):E*(1-(+S.slPct||5)/100));
+  lvlSave({[k]:pr}, (k==='tp'?'🎯 اتحط هدف $':'🛑 اتحط وقف $')+fmtP(pr)+' — اسحبه للسعر اللي عاوزه'); }
+function lvlRemove(k){ const nm=k==='sl'?'الوقف':k==='tp1'?'الهدف الأول':'الهدف';
+  if(!confirm(`إلغاء ${nm}؟ البوت مش هيبيع عند ${nm} لحد ما تحطه تاني.`)) return;
+  lvlSave({remove:[k]}, '✕ اتلغى '+nm); }
 
 // ===== 🔲 عرض الكل: كل الصفقات المفتوحة جنب بعض =====
 function gridClear(){ Object.values(GR).forEach(g=>{ try{ g.chart.remove(); }catch(_){} }); GR={}; $('chGrid').innerHTML=''; }
@@ -1230,11 +1271,16 @@ async function gridRender(){
 const fmtP=v=>v>=1?(+v).toFixed(2):(+v).toFixed(4);
 function lvlAt(y){ for(const k of ['tp1','tp','sl']){ const ln=lvl[k]; if(!ln) continue; const yy=cs.priceToCoordinate(ln.options().price); if(yy!=null&&Math.abs(yy-y)<=8) return k; } return null; }
 function chY(e){ const r=$('chBox').getBoundingClientRect(); const t=e.touches?e.touches[0]:e; return t.clientY-r.top; }
-function dragStart(e){ if(!cs) return; const k=lvlAt(chY(e)); if(!k) return; drag=k; chart.applyOptions({handleScroll:false,handleScale:false}); e.preventDefault(); e.stopPropagation(); }
+function dragStart(e){ if(!cs) return;
+  const t=e.target&&e.target.closest?e.target:null;
+  const x=t&&t.closest('[data-x]'); if(x){ e.preventDefault(); e.stopPropagation(); return lvlRemove(x.dataset.x); }
+  const a=t&&t.closest('[data-add]'); if(a){ e.preventDefault(); e.stopPropagation(); return lvlAdd(a.dataset.add); }
+  const tg=t&&t.closest('.ord-tag');
+  const k=tg?tg.dataset.k:lvlAt(chY(e)); if(!k||!lvl[k]) return; drag=k; chart.applyOptions({handleScroll:false,handleScale:false}); e.preventDefault(); e.stopPropagation(); }
 function dragMove(e){ if(!cs) return; const y=chY(e);
   if(!drag){ $('chBox').style.cursor=lvlAt(y)?'ns-resize':''; return; }
   const p=cs.coordinateToPrice(y); if(p==null||p<=0) return;
-  lvl[drag].applyOptions({price:+fmtP(p), title:(drag==='tp1'?'🎯 هدف 1 ':drag==='tp'?'🎯 هدف ':'🛑 وقف ')+fmtP(p)}); e.preventDefault(); }
+  lvl[drag].applyOptions({price:+fmtP(p), title:(drag==='tp1'?'🎯 هدف 1 ':drag==='tp'?'🎯 هدف ':'🛑 وقف ')+fmtP(p)}); chOverlay(); e.preventDefault(); }
 async function dragEnd(){ if(!drag) return; const k=drag; drag=null; chart.applyOptions({handleScroll:true,handleScale:true});
   const pos=lvl.pos; const price=+lvl[k].options().price; const last=(pos&&pos.lastPrice)||null;
   const sellsNow = last && (((k==='tp'||k==='tp1')&&price<=last)||(k==='sl'&&price>=last));
