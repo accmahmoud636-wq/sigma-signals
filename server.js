@@ -2,6 +2,7 @@ const express  = require('express');
 const http     = require('http');
 const path     = require('path');
 const crypto   = require('crypto');
+const zlib     = require('zlib');
 const mongoose = require('mongoose');
 const https    = require('https');
 const { startEmailImporter } = require('./emailImporter');
@@ -29,11 +30,25 @@ app.use((req, res, next) => {
   const j = res.json.bind(res);
   res.json = (b) => {
     try { if (b && typeof b === 'object' && !Array.isArray(b)) for (const k of ['error', 'msg', 'message', 'label']) if (typeof b[k] === 'string') b[k] = formalSrv(b[k]); } catch (e) {}
+    // ضغط gzip للردود الكبيرة — بيقلل حجم البيانات اللي بتتنقل 70-90%
+    try {
+      if (/\bgzip\b/.test(req.headers['accept-encoding'] || '') && !res.headersSent) {
+        const raw = JSON.stringify(b);
+        if (raw && raw.length > 1400) {
+          res.set({ 'Content-Type': 'application/json; charset=utf-8', 'Content-Encoding': 'gzip', 'Vary': 'Accept-Encoding' });
+          return res.end(zlib.gzipSync(raw, { level: 5 }));
+        }
+      }
+    } catch (e) {}
     return j(b);
   };
   next();
 });
-app.use(express.static(path.join(__dirname, 'public')));
+// الملفات الثابتة: HTML دايماً يتأكد من آخر نسخة (304 لو ما اتغيرش) — والباقي بيتخزن في المتصفح 10 دقايق
+app.use(express.static(path.join(__dirname, 'public'), {
+  etag: true,
+  setHeaders: (res, fp) => { res.setHeader('Cache-Control', /\.html?$/.test(fp) ? 'no-cache' : 'public, max-age=600'); }
+}));
 
 // ─── MongoDB ───────────────────────────────────
 const MONGO_URI = (process.env.MONGO_URI || '').trim();
@@ -87,8 +102,8 @@ const SignalSchema = new mongoose.Schema({
   action:         { type: String, required: true },
   price:          { type: Number, required: true },
   sl:             Number,
-  slSrc:          String,
   tp:             Number,
+  levelsFromAlert: Boolean,   // الهدف والوقف جايين من المؤشر نفسه (مش الافتراضي 5% / 2%)
   currentPrice:   Number,
   priceSession:   { type: String, default: null },
   strategy:       { type: String, default: 'TradingView' },
@@ -137,6 +152,8 @@ const BotSettingsSchema = new mongoose.Schema({
   fundAccount:{ type: String,  default: '' },       // رقم المحفظة في سهم (مثلاً 800906239) // market أمر سوق / limit محدد     // سعر المحدد فوق الإشارة %
   tpPct:      { type: Number,  default: 5 },
   slPct:      { type: Number,  default: 3 },
+  tpSource:   { type: String,  default: 'signal' },  // signal = الهدف والوقف من المؤشر / settings = النسب اللي هنا
+  tpTolPct:   { type: Number,  default: 1.5 },       // سماحية الهدف: يبيع لو السعر وصل قبل الهدف بالنسبة دي
   trailOn:    { type: Boolean, default: false },   // هدف متحرك (Trailing)
   newsFilter: { type: Boolean, default: true },    // skip signals with dilution/distress news
   trailStart: { type: Number,  default: 5 },       // يبدأ لما الربح يوصل %
@@ -178,12 +195,21 @@ async function getBotSettings() {
 }
 const User   = mongoose.model('User',   UserSchema);
 
+// ─── كلمات المرور: بتتخزن مشفرة (scrypt) — والقديمة اللي متخزنة نص عادي بتتشفر أول ما صاحبها يدخل ───
+function hashPw(pw) { const salt = crypto.randomBytes(16).toString('hex'); return 'scrypt$' + salt + '$' + crypto.scryptSync(String(pw), salt, 64).toString('hex'); }
+function checkPw(stored, pw) {
+  if (!stored || pw == null) return false;
+  if (!stored.startsWith('scrypt$')) return stored === String(pw);
+  const [, salt, h] = stored.split('$'), a = Buffer.from(h, 'hex'), b = crypto.scryptSync(String(pw), salt, 64);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
 // ─── Admin Init ────────────────────────────────
 async function initAdmin() {
   try {
     const exists = await User.findOne({ username: 'admin' });
     if (!exists) {
-      await User.create({ username:'admin', password:'admin123', name:'Admin', email:'admin@millionaire.com', role:'admin', active:true });
+      await User.create({ username:'admin', password:hashPw('admin123'), name:'Admin', email:'admin@millionaire.com', role:'admin', active:true });
       console.log('✅ Admin created');
     }
   } catch(e) {}
@@ -670,6 +696,11 @@ async function updateCurrentPrices() {
 
 mongoose.connection.once('open', () => {
   initAdmin();
+  // فهارس لكل الاستعلامات اللي المنصة بتعملها كل ثواني — من غيرها قاعدة البيانات بتقرا الجدول كله كل مرة
+  const ix = (c, spec) => mongoose.connection.collection(c).createIndex(spec).catch((e) => console.log('index ' + c + ': ' + e.message));
+  ix('signals', { receivedAt: -1 }); ix('signals', { 'tradeResult.broker': 1, 'tradeResult.at': -1 });
+  ix('botpositions', { status: 1, openedAt: -1 }); ix('botpositions', { signalId: 1 }); ix('botpositions', { symbol: 1, status: 1 }); ix('botpositions', { closedAt: -1 });
+  ix('botlogs', { at: -1 }); ix('sahmorders', { symbol: 1, side: 1, time: -1 }); ix('sahmorders', { market: 1, time: -1 }); ix('webhooklogs', { at: -1 }); ix('users', { token: 1 });
   getBotSettings().then(setTelegramFromSettings).catch(() => {});
   updateCurrentPrices();
   setInterval(updateCurrentPrices, 60000);
@@ -687,10 +718,18 @@ mongoose.connection.once('open', () => {
 });
 
 // ─── Auth ──────────────────────────────────────
+// كاش للجلسات في الذاكرة (30 ث) — من غير كده كل طلب كان بيستنى رحلة لقاعدة البيانات قبل ما يبدأ
+const authCache = new Map();
+const authCacheClear = () => authCache.clear();
 async function auth(req, res, next) {
   const token = req.headers['x-auth-token'];
   if (!token) return res.status(401).json({ error: 'غير مصرح' });
-  const user = await User.findOne({ token, active: true });
+  const hit = authCache.get(token);
+  let user = hit && Date.now() - hit.at < 30000 ? hit.user : null;
+  if (!user) {
+    user = await User.findOne({ token, active: true });
+    if (user) authCache.set(token, { user, at: Date.now() }); else authCache.delete(token);
+  }
   if (!user) return res.status(401).json({ error: 'جلسة منتهية' });
   if (user.expiresAt && new Date(user.expiresAt) < new Date())
     return res.status(403).json({ error: 'انتهى الاشتراك' });
@@ -706,12 +745,14 @@ async function adminOnly(req, res, next) {
 app.post('/api/login', async (req, res) => {
   try {
     const { username, password } = req.body;
-    const user = await User.findOne({ username, password });
-    if (!user) return res.status(401).json({ error: 'اسم المستخدم أو كلمة المرور خاطئة' });
+    const user = await User.findOne({ username });
+    if (!user || !checkPw(user.password, password)) return res.status(401).json({ error: 'اسم المستخدم أو كلمة المرور خاطئة' });
     if (!user.active) return res.status(403).json({ error: 'الحساب موقوف' });
     if (user.expiresAt && new Date(user.expiresAt) < new Date())
       return res.status(403).json({ error: 'انتهى اشتراكك' });
-    user.token     = crypto.randomBytes(32).toString('hex');
+    if (!user.password.startsWith('scrypt$')) user.password = hashPw(password);
+    // نفس الجلسة على أكتر من جهاز — تسجيل دخول جديد ما يطردش الجهاز التاني
+    if (!user.token) user.token = crypto.randomBytes(32).toString('hex');
     user.lastLogin = new Date();
     await user.save();
     res.json({ token: user.token, name: user.name, role: user.role, expiresAt: user.expiresAt });
@@ -721,6 +762,7 @@ app.post('/api/login', async (req, res) => {
 app.post('/api/logout', auth, async (req, res) => {
   req.user.token = null;
   await req.user.save();
+  authCacheClear();
   res.json({ ok: true });
 });
 
@@ -730,8 +772,9 @@ app.get('/api/me', auth, (req, res) => {
 
 app.put('/api/me/password', auth, async (req, res) => {
   const { oldPassword, newPassword } = req.body;
-  if (req.user.password !== oldPassword) return res.status(400).json({ error: 'كلمة المرور القديمة خاطئة' });
-  req.user.password = newPassword;
+  if (!newPassword || String(newPassword).length < 6) return res.status(400).json({ error: 'كلمة المرور الجديدة لازم 6 حروف على الأقل' });
+  if (!checkPw(req.user.password, oldPassword)) return res.status(400).json({ error: 'كلمة المرور القديمة خاطئة' });
+  req.user.password = hashPw(newPassword);
   await req.user.save();
   res.json({ ok: true });
 });
@@ -740,11 +783,12 @@ app.put('/api/me/password', auth, async (req, res) => {
 app.get('/api/signals', auth, async (req, res) => {
   const query = { receivedAt: { $gte: req.user.createdAt || new Date(0) } };
   if (req.user.role === 'admin') delete query.receivedAt;
-  const signals = await Signal.find(query).sort({ receivedAt: -1 }).limit(500);
+  const lim = Math.min(500, Math.max(1, parseInt(req.query.limit) || 500));
+  const signals = await Signal.find(query).sort({ receivedAt: -1 }).limit(lim).lean();
   res.json(signals);
 });
 
-app.put('/api/signals/:id', auth, async (req, res) => {
+app.put('/api/signals/:id', auth, adminOnly, async (req, res) => {
   try {
     const { status, closePrice } = req.body;
     const sig = await Signal.findByIdAndUpdate(req.params.id, { status, closePrice, closedAt: new Date() }, { new: true });
@@ -791,10 +835,14 @@ app.post('/webhook', express.text({ type: () => true, limit: '64kb' }), async (r
       const num = (re) => { const m = raw.match(re); return m ? parseFloat(m[1]) : NaN; };
       const sym = (raw.match(/إشارة شراء:\s*([A-Z0-9.\-:]+)/i) || [])[1];
       const price = num(/سعر الدخول المقترح:\s*([\d.]+)/), tp = num(/الهدف الأول[^:]*:\s*([\d.]+)/);
+      // وقف المؤشر من نص الرسالة (لو موجود): "وقف الخسارة: 1.90" / "الوقف: 1.90" / "Stop Loss: 1.90" / "SL: 1.90"
+      const slMsg = num(/(?:وقف(?:\s*الخسارة)?|الوقف|stop(?:\s*loss)?|\bSL\b)[^:\n\d]{0,25}:\s*\$?\s*([\d.]+)/i);
       if (sym && price > 0) {
         const bs = await BotSettings.findOne({ key: 'sahm' }).lean().catch(() => null);
         const slPct = (bs && bs.slPct) || 3;
-        data = { action: 'BUY', symbol: sym, price, tp: tp > 0 ? tp : undefined, sl: +(price * (1 - slPct / 100)).toFixed(4), strategy: 'RSI7 Buy (مؤشر)' };
+        const slInd = slMsg > 0 && slMsg < price;   // وقف صحيح أقل من سعر الدخول
+        data = { action: 'BUY', symbol: sym, price, tp: tp > 0 ? tp : undefined,
+          sl: slInd ? slMsg : +(price * (1 - slPct / 100)).toFixed(4), strategy: 'RSI7 Buy (مؤشر)', _slFromMsg: slInd };
       }
     }
     // تنبيه "حقق الهدف الأول" من المؤشر = خروج
@@ -822,8 +870,7 @@ app.post('/webhook', express.text({ type: () => true, limit: '64kb' }), async (r
     }
 
     const entry    = parseFloat(data.price);
-    const slIn     = parseFloat(data.sl);
-    const sl       = slIn || parseFloat((entry * 0.98).toFixed(4));
+    const sl       = parseFloat(data.sl) || parseFloat((entry * 0.98).toFixed(4));
     const tp       = parseFloat(data.tp) || parseFloat((entry * 1.05).toFixed(4));
     const session  = getMarketSession();
     const exchange = process.env.EXCHANGE || 'binance';
@@ -833,7 +880,7 @@ app.post('/webhook', express.text({ type: () => true, limit: '64kb' }), async (r
       action:       data.action.toUpperCase(),
       price:        entry,
       sl, tp,
-      slSrc:        slIn > 0 ? 'indicator' : 'default',
+      levelsFromAlert: parseFloat(data.tp) > 0 && parseFloat(data.sl) > 0 && (data.strategy !== 'RSI7 Buy (مؤشر)' || !!data._slFromMsg),
       currentPrice: entry,
       strategy:     data.strategy || 'TradingView',
       priceSession: session,
@@ -888,15 +935,16 @@ app.post('/webhook', express.text({ type: () => true, limit: '64kb' }), async (r
 
 // ─── Admin ─────────────────────────────────────
 app.get('/api/admin/users', auth, adminOnly, async (req, res) => {
-  res.json(await User.find().select('-token'));
+  res.json(await User.find().select('-token -password'));
 });
 
 app.post('/api/admin/users', auth, adminOnly, async (req, res) => {
   try {
     const { username, password, name, email, days } = req.body;
     const expiresAt = days ? new Date(Date.now() + days * 86400000) : null;
-    const user = await User.create({ username, password, name, email, role:'user', active:true, expiresAt });
-    res.json({ ok: true, user });
+    if (!username || !password || !name) return res.status(400).json({ error: 'اسم المستخدم وكلمة المرور والاسم مطلوبين' });
+    const user = await User.create({ username, password: hashPw(password), name, email, role:'user', active:true, expiresAt });
+    res.json({ ok: true, user: { _id: user._id, username: user.username, name: user.name } });
   } catch(e) {
     if (e.code === 11000) return res.status(400).json({ error: 'اسم المستخدم موجود' });
     res.status(500).json({ error: e.message });
@@ -909,15 +957,17 @@ app.put('/api/admin/users/:id', auth, adminOnly, async (req, res) => {
     const update = {};
     if (active !== undefined) update.active = active;
     if (days)     update.expiresAt = new Date(Date.now() + days * 86400000);
-    if (password) update.password = password;
+    if (password) update.password = hashPw(password);
     if (name)     update.name = name;
     await User.findByIdAndUpdate(req.params.id, update);
+    authCacheClear();
     res.json({ ok: true });
   } catch(e) { res.status(500).json({ error: e.message }); }
 });
 
 app.delete('/api/admin/users/:id', auth, adminOnly, async (req, res) => {
   await User.findByIdAndDelete(req.params.id);
+  authCacheClear();
   res.json({ ok: true });
 });
 
@@ -929,12 +979,13 @@ app.delete('/api/admin/signals', auth, adminOnly, async (req, res) => {
 app.post('/api/admin/signals', auth, adminOnly, async (req, res) => {
   try {
     const { symbol, action, price, sl, tp, strategy } = req.body;
+    const fromInd = req.body.levelsFromAlert === true && parseFloat(tp) > 0 && parseFloat(sl) > 0;   // إعادة طلب بنفس هدف ووقف المؤشر
     const entry = parseFloat(price);
     const slVal = parseFloat(sl) || parseFloat((entry * 0.98).toFixed(4));
     const tpVal = parseFloat(tp) || parseFloat((entry * 1.05).toFixed(4));
     const signal = await Signal.create({
       symbol: symbol.toUpperCase(), action: action.toUpperCase(),
-      price: entry, sl: slVal, tp: tpVal,
+      price: entry, sl: slVal, tp: tpVal, levelsFromAlert: fromInd,
       strategy: strategy || 'Manual', status: 'open', receivedAt: new Date()
     });
     res.json({ ok: true, signal });
@@ -1037,6 +1088,8 @@ app.post('/api/bot/settings', auth, adminOnly, async (req, res) => {
       fundAccount: typeof b.fundAccount === 'string' ? b.fundAccount.replace(/\D/g, '').slice(0, 15) : undefined,
       tpPct:     num(b.tpPct, 0.1, 100),
       slPct:     num(b.slPct, 0.1, 100),
+      tpSource:  ['signal','settings'].includes(b.tpSource) ? b.tpSource : undefined,
+      tpTolPct:  num(b.tpTolPct, 0, 20),
       trailOn:   bool(b.trailOn),
       newsFilter: bool(b.newsFilter),
       trailStart: num(b.trailStart, 0, 100),
@@ -1070,22 +1123,35 @@ app.post('/api/bot/test-telegram', auth, adminOnly, async (req, res) => {
   res.json({ ok: !!(r && r.ok), error: r && !r.ok ? r.description : (r ? null : 'بيانات تليجرام ناقصة') });
 });
 
-// إحصائيات اليوم: الصفقات المنفذة + ربح/خسارة تقديرية من الأسعار اللي المنصة بتتابعها
+// إحصائيات اليوم — من الصفقات الحقيقية (botpositions) ومحفظة سهم، مش من الإشارات
+const nyDate = (d) => new Date(d).toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+const pickN = (o, ks) => { if (!o) return null; for (const k of ks) { const v = Number(o[k]); if (o[k] != null && o[k] !== '' && isFinite(v)) return v; } return null; };
 app.get('/api/bot/stats', auth, adminOnly, async (req, res) => {
   try {
-    const dayStart = new Date(); dayStart.setHours(0, 0, 0, 0);
-    const sent = await Signal.find({ 'tradeResult.broker': 'sahm', 'tradeResult.status': 'sent' })
-      .select('status closePrice currentPrice tradeResult').lean();
-    let today = 0, pnlToday = 0, reserved = 0;
-    for (const s of sent) {
-      const t = s.tradeResult, qty = t.qty || 0, entry = t.limit || 0;
-      const isToday = t.at && new Date(t.at) >= dayStart;
-      if (isToday) today++;
-      if (s.status === 'open') reserved += qty * entry;
-      const exit = s.status === 'open' ? s.currentPrice : s.closePrice;
-      if (isToday && exit) pnlToday += qty * (exit - entry);
+    const col = mongoose.connection.collection('botpositions');
+    const today = nyDate(Date.now());
+    const pos = await col.find({ status: { $in: ['open', 'closing', 'selling', 'closed'] }, dry: { $ne: true } })
+      .project({ status: 1, qty: 1, entry: 1, pnl: 1, closedAt: 1, openedAt: 1 }).toArray();
+    let reserved = 0, realized = 0, todayTrades = 0;
+    for (const p of pos) {
+      if (p.status !== 'closed') reserved += (Number(p.qty) || 0) * (Number(p.entry) || 0);
+      if (p.openedAt && nyDate(p.openedAt) === today) todayTrades++;
+      if (p.status === 'closed' && p.closedAt && nyDate(p.closedAt) === today && isFinite(Number(p.pnl))) realized += Number(p.pnl);
     }
-    res.json({ totalTrades: sent.length, todayTrades: today, pnlToday: +pnlToday.toFixed(2), reserved: +reserved.toFixed(2) });
+    // ربح/خسارة اليوم: رقم سهم نفسه لو متقري النهارده ، وإلا المحقق من صفقات البوت المقفولة النهارده
+    const pf = await mongoose.connection.collection('sahmportfolio').findOne({ key: 'sahm' });
+    const U = (pf && pf.US) || {};
+    const fresh = U.at && nyDate(U.at) === today;
+    const sahmToday = fresh ? pickN(U.queryTodayProfitLoss, ['todayProfitLoss', 'todayProfit', 'dayProfitLoss', 'todayIncome']) : null;
+    const sec = (U.queryAllAsset && U.queryAllAsset.security) || {};
+    res.json({
+      totalTrades: pos.length, todayTrades,
+      pnlToday: +(sahmToday != null ? sahmToday : realized).toFixed(2),
+      pnlSource: sahmToday != null ? 'sahm' : 'bot',
+      reserved: +reserved.toFixed(2),
+      buyingPower: pickN(sec, ['buyingPower']),
+      bpAt: U.at || null,
+    });
   } catch(e) { res.status(500).json({ error: e.message }); }
 });
 
@@ -1125,10 +1191,10 @@ app.post('/api/bot/sahm-otp', auth, adminOnly, async (req, res) => {
 app.post('/api/bot/sell', auth, adminOnly, async (req, res) => {
   try {
     const symbol = String(req.body.symbol || '').toUpperCase().replace(/[^A-Z0-9.\-]/g, '').slice(0, 12);
-    const qty = Math.floor(Number(req.body.qty)), price = Number(req.body.price), confirm = req.body.confirm === true;
+    const qty = Math.floor(Number(req.body.qty)), price = Number(req.body.price), confirm = req.body.confirm === true, market = req.body.market === true;
     if (!symbol || !(qty > 0) || !(price > 0)) return res.status(400).json({ error: 'الرمز والكمية والسعر مطلوبين' });
     const s = await BotSettings.findOneAndUpdate({ key: 'sahm' }, { $set: {
-      command: { id: Date.now().toString(36), type: 'sell', symbol, qty, price, confirm, at: new Date() },
+      command: { id: Date.now().toString(36), type: 'sell', symbol, qty, price, market, confirm, at: new Date() },
       orderState: 'sending', orderMsg: (confirm ? 'جاري إرسال أمر البيع للبوت...' : 'جاري تجهيز المعاينة...'), orderAt: new Date()
     } }, { upsert: true, new: true });
     res.json(maskSettings(s));
@@ -1191,11 +1257,41 @@ app.get('/api/bot/portfolio', auth, adminOnly, async (req, res) => {
   } catch(e) { res.status(500).json({ error: e.message }); }
 });
 
+// دمج الصفقات المفتوحة على نفس السهم في صفقة واحدة (كمية = المجموع ، دخول = متوسط مرجّح ، هدف/وقف من المتوسط)
+// نفس منطق البوت — بيتعمل هنا كمان عشان الدمج يحصل فورًا من المنصة
+const roundPx = (p) => (p >= 1 ? Math.round(p * 100) / 100 : Math.round(p * 10000) / 10000);
+async function mergeOpenPositions() {
+  const col = mongoose.connection.collection('botpositions');
+  const open = await col.find({ status: 'open' }).sort({ openedAt: 1 }).toArray();
+  const groups = {};
+  for (const o of open) (groups[(o.market || 'US') + ':' + o.symbol] = groups[(o.market || 'US') + ':' + o.symbol] || []).push(o);
+  let st = null;
+  for (const k of Object.keys(groups)) {
+    const g = groups[k];
+    if (g.length < 2) continue;
+    if (!st) st = (await BotSettings.findOne({ key: 'sahm' }).lean()) || {};
+    const [base, ...rest] = g;
+    const qty = g.reduce((a, o) => a + (Number(o.qty) || 0), 0);
+    if (!(qty > 0)) continue;
+    const entry = roundPx(g.reduce((a, o) => a + (Number(o.entry) || 0) * (Number(o.qty) || 0), 0) / qty);
+    const tpPct = Number(st.tpPct) || 5, slPct = Number(st.slPct) || 3;
+    // هدف ووقف المؤشر مستويات على الشارت — بيفضلوا زي ما هما بعد الدمج
+    const keep = (base.tpSrc === 'signal' || base.tpSrc === 'manual') && base.tp > entry && base.sl < entry;
+    const set = { qty, entry, tp: keep ? base.tp : roundPx(entry * (1 + tpPct / 100)), sl: keep ? base.sl : roundPx(entry * (1 - slPct / 100)), mergedCount: g.length, mergedAt: new Date(), tries: 0 };
+    const halfSold = g.reduce((a, o) => a + (Number(o.halfSold) || 0), 0);
+    if (halfSold) { set.halfSold = halfSold; set.halfPnl = g.reduce((a, o) => a + (Number(o.halfPnl) || 0), 0); }
+    await col.updateOne({ _id: base._id, status: 'open' }, { $set: set });
+    await col.updateMany({ _id: { $in: rest.map((o) => o._id) }, status: 'open' }, { $set: { status: 'merged', mergedInto: base._id, closedAt: new Date() } });
+  }
+}
+
 // صفقات البوت المفتوحة (للشارت)
 app.get('/api/bot/positions', auth, adminOnly, async (req, res) => {
   try {
+    // الدمج مرة كل 20 ثانية بالكتير (مش مع كل تحديث للصفحة)
+    if (Date.now() - (global._mergeAt || 0) > 20000) { global._mergeAt = Date.now(); mergeOpenPositions().catch((e) => console.log('mergeOpenPositions: ' + e.message)); }
     const open = await mongoose.connection.collection('botpositions')
-      .find({ status: { $in: ['open', 'closing'] } }).sort({ openedAt: -1 }).limit(20).toArray();
+      .find({ status: { $in: ['pending', 'open', 'closing', 'selling'] } }).sort({ openedAt: -1 }).limit(20).toArray();
     res.json(open);
   } catch(e) { res.status(500).json({ error: e.message }); }
 });
@@ -1318,6 +1414,7 @@ app.post('/api/bot/positions/:id/levels', auth, adminOnly, async (req, res) => {
     if (sl != null) { if (!(sl > 0)) return res.status(400).json({ error: 'sl' }); set.sl = sl; }
     if (!Object.keys(set).length) return res.status(400).json({ error: 'nothing' });
     set.levelsEditedAt = new Date();
+    set.tpSrc = 'manual';   // مستويات حطيتها بإيدك — البوت ما يعيدش حسابها لما الأمر يتنفذ
     const r = await mongoose.connection.collection('botpositions').findOneAndUpdate(
       { _id: new mongoose.Types.ObjectId(req.params.id), status: { $in: ['open', 'pending'] } }, { $set: set }, { returnDocument: 'after' });
     const doc = r && (r.value !== undefined ? r.value : r);
@@ -1480,11 +1577,64 @@ app.get('/api/bot/movers', auth, adminOnly, async (req, res) => {
   } catch (e) { res.status(502).json({ error: 'مصدر الأسهم ما ردّش: ' + e.message }); }
 });
 
+// ⚡ انفجرت الآن: أسهم طلعت جامد في آخر 5–15 دقيقة بفوليوم عالي (مش أكتر الأسهم صعوداً في اليوم)
+let _spCache = null;
+app.get('/api/bot/spikes', auth, adminOnly, async (req, res) => {
+  try {
+    if (_spCache && Date.now() - _spCache.at < 4000) return res.json(_spCache.data);   // لايف: فحص جديد كل 4 ثواني بالكتير
+    const j = await tvScan({
+      filter: [
+        { left: 'type', operation: 'equal', right: 'stock' },
+        { left: 'exchange', operation: 'in_range', right: ['NASDAQ', 'NYSE', 'AMEX'] },
+        { left: 'close', operation: 'in_range', right: [0.5, 30] },
+        { left: 'volume', operation: 'greater', right: 300000 },
+        { left: 'relative_volume_10d_calc', operation: 'greater', right: 2 },
+        { left: 'change|15', operation: 'greater', right: 6 }
+      ],
+      options: { lang: 'en' }, markets: ['america'], symbols: { query: { types: [] }, tickers: [] },
+      columns: ['name', 'description', 'close', 'change', 'change|5', 'change|15', 'relative_volume_10d_calc', 'volume'],
+      sort: { sortBy: 'change|15', sortOrder: 'desc' }, range: [0, 10]
+    });
+    const top = (j.data || []).map((x) => ({ symbol: x.d[0], tv: x.s, name: x.d[1], price: x.d[2], day: x.d[3], m5: x.d[4], m15: x.d[5], rvol: x.d[6], volume: x.d[7] }))
+      .filter((x) => x.symbol && x.m15 < 500);   // نستبعد أرقام غلط (سهم بدون تداول قبل كده)
+    await Promise.all(top.slice(0, 6).map(async (t) => { t.news = await newsFor(t.tv || t.symbol).catch(() => null); }));
+    const data = { at: new Date(), top };
+    _spCache = { at: Date.now(), data };
+    res.json(data);
+  } catch (e) { res.status(502).json({ error: 'مصدر الأسهم ما ردّش: ' + e.message }); }
+});
+
+// تقارير الأداء: الصفقات اللي اتنفذت فعلاً في سهم بس (مش كل الإشارات)
+app.get('/api/bot/executed', auth, adminOnly, async (req, res) => {
+  try {
+    const pos = await mongoose.connection.collection('botpositions')
+      .find({ status: { $in: ['open', 'closing', 'selling', 'closed'] }, dry: { $ne: true } }).sort({ openedAt: -1 }).limit(2000).toArray();
+    const ids = pos.map((p) => p.signalId).filter(Boolean);
+    const sigs = await Signal.find({ _id: { $in: ids } }).select('strategy').lean();
+    const strat = {}; sigs.forEach((x) => { strat[String(x._id)] = x.strategy; });
+    const out = [];
+    for (const p of pos) {
+      const closed = p.status === 'closed';
+      if (closed && !isFinite(Number(p.pnl))) continue;   // اتقفلت من غير بيع حقيقي (مكررة / مش في المحفظة)
+      const pnl = closed ? Number(p.pnl) : null;
+      out.push({
+        _id: p._id, symbol: p.symbol, action: 'BUY', qty: p.qty, price: p.entry, tp: p.tp, sl: p.sl,
+        exitPrice: p.exitPrice ?? null, pnl, pct: closed && isFinite(Number(p.pct)) ? Number(p.pct) : null,
+        status: closed ? (pnl > 0 ? 'target' : 'stopped') : 'open',
+        reason: p.reason || '', strategy: strat[String(p.signalId)] || '—',
+        openedAt: p.filledAt || p.openedAt, closedAt: p.closedAt || null,
+        receivedAt: closed ? (p.closedAt || p.openedAt) : (p.filledAt || p.openedAt),
+      });
+    }
+    res.json(out);
+  } catch(e) { res.status(500).json({ error: e.message }); }
+});
+
 app.get('/api/bot/trades', auth, adminOnly, async (req, res) => {
   try {
     const list = await Signal.find({ 'tradeResult.broker': 'sahm' })
       .sort({ 'tradeResult.at': -1 }).limit(50)
-      .select('symbol price tp sl status strategy receivedAt tradeResult closePrice currentPrice').lean();
+      .select('symbol price tp sl levelsFromAlert status strategy receivedAt tradeResult closePrice currentPrice').lean();
     // نربط كل شراء بصفقته في البوت (التنفيذ الفعلي + البيع + الربح)
     const ids = list.map((s) => s._id);
     const pos = await mongoose.connection.collection('botpositions').find({ signalId: { $in: ids } }).toArray();
