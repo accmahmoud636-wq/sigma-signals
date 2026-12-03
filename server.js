@@ -1420,11 +1420,14 @@ app.post('/api/bot/positions/:id/levels', auth, adminOnly, async (req, res) => {
     if (tp1 != null) { if (!(tp1 > 0)) return res.status(400).json({ error: 'tp1' }); set.tp1 = tp1; set.tp1Manual = true; }
     if (tp != null) { if (!(tp > 0)) return res.status(400).json({ error: 'tp' }); set.tp = tp; }
     if (sl != null) { if (!(sl > 0)) return res.status(400).json({ error: 'sl' }); set.sl = sl; }
-    if (!Object.keys(set).length) return res.status(400).json({ error: 'nothing' });
+    // إلغاء هدف/وقف من على الشارت (✕)
+    const unset = {};
+    for (const k of (Array.isArray(req.body && req.body.remove) ? req.body.remove : [])) if (['tp', 'sl', 'tp1'].includes(k)) { unset[k] = ''; delete set[k]; }
+    if (!Object.keys(set).length && !Object.keys(unset).length) return res.status(400).json({ error: 'nothing' });
     set.levelsEditedAt = new Date();
     set.tpSrc = 'manual';   // مستويات حطيتها بإيدك — البوت ما يعيدش حسابها لما الأمر يتنفذ
     const r = await mongoose.connection.collection('botpositions').findOneAndUpdate(
-      { _id: new mongoose.Types.ObjectId(req.params.id), status: { $in: ['open', 'pending'] } }, { $set: set }, { returnDocument: 'after' });
+      { _id: new mongoose.Types.ObjectId(req.params.id), status: { $in: ['open', 'pending'] } }, Object.keys(unset).length ? { $set: set, $unset: unset } : { $set: set }, { returnDocument: 'after' });
     const doc = r && (r.value !== undefined ? r.value : r);
     if (!doc) return res.status(404).json({ error: 'not open' });
     res.json({ ok: true, tp: doc.tp, tp1: doc.tp1, sl: doc.sl });
