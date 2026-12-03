@@ -383,6 +383,15 @@ label.l{font-size:11px;margin-bottom:4px}
           <div class="slide-top"><span>🛑 الوقف (بيع عند -%)</span></div>
           <div class="slide-row"><input type="range" id="slPct" min="0.5" max="20" step="0.5" oninput="lbl('slPct','%')"><span class="badge" id="slPct-v"></span></div>
         </div>
+        <div class="toggle-row" style="margin-bottom:8px"><span>🎯 هدفان: بيع النص عند الهدف الأول</span><label class="toggle"><input type="checkbox" id="tp1On" onchange="tp1UI()"><span class="slider"></span></label></div>
+        <div id="tp1Box">
+          <div class="slide">
+            <div class="slide-top"><span>نقطة الهدف الأول (% من المسافة للهدف النهائي — 50% = نص الطريق)</span></div>
+            <div class="slide-row"><input type="range" id="tp1Pct" min="20" max="80" step="5" oninput="lbl('tp1Pct','%')"><span class="badge" id="tp1Pct-v"></span></div>
+          </div>
+          <div class="toggle-row" style="margin-bottom:8px"><span>🛡️ بعد الهدف الأول: الوقف على سعر الدخول</span><label class="toggle"><input type="checkbox" id="tp1BE"><span class="slider"></span></label></div>
+          <div class="hint" style="margin:-4px 0 8px">عند الهدف الأول البوت بيبيع نصف الكمية، والنصف التاني يكمل للهدف النهائي (هدف 2). الخطين بيتحطوا على الشارت أول ما الأمر يتبعت، وتقدر تسحبهم. الصفقات المفتوحة قبل التفعيل ما بتتأثرش.</div>
+        </div>
         <div class="toggle-row" style="margin-bottom:8px"><span>📈 هدف متحرك (Trailing)</span><label class="toggle"><input type="checkbox" id="trailOn" onchange="trailUI()"><span class="slider"></span></label></div>
         <div id="trailBox" class="two field" style="display:none">
           <div><label class="l">يبدأ لما الربح يوصل %</label><input class="inp" id="trailStart" type="number" step="0.5" min="0"></div>
@@ -501,6 +510,7 @@ const money = n => (n==null||isNaN(n)) ? '—' : '$' + Number(n).toLocaleString(
 function toast(m){const t=$('toast');t.textContent=m;t.classList.add('show');setTimeout(()=>t.classList.remove('show'),2600);}
 function lbl(id,suf){ $(id+'-v').textContent = Number($(id).value).toFixed(1) + suf; }
 function tpSrcUI(){ const s=$('tpSource').value; $('tpSrcHint').textContent = s==='signal' ? 'الإشارة بتيجي بدخول وهدف ووقف (زي ZZ50 Big): البوت بيستخدمهم زي ما هما ويرسمهم على الشارت. لو الإشارة من غير هدف/وقف أو أرقامها مش منطقية، بيستخدم النسب اللي تحت.' : 'الهدف والوقف = نسبة من سعر التنفيذ الحقيقي، وأرقام المؤشر بتتجاهل.'; }
+function tp1UI(){ $('tp1Box').style.display=$('tp1On').checked?'block':'none'; }
 function trailUI(){ const on=$('trailOn').checked; $('trailBox').style.display=on?'grid':'none'; $('trailHint').style.display=on?'block':'none'; }
 function sizeUI(){ const p=$('sizeMode').value==='percent'; $('sizePctBox').style.display=p?'block':'none'; $('amount').style.display=p?'none':'block'; }
 
@@ -512,6 +522,7 @@ function fillForm(){
   $('sizeMode').value = S.sizeMode || 'fixed';
   ['amount','sizePct','tpPct','slPct','dailyProfitTarget','dailyLossLimit','minPrice','maxPrice','maxPerDay','offsetPct'].forEach(k=>$(k).value = S[k] ?? '');
   $('tpSource').value = S.tpSource || 'signal'; $('tpTolPct').value = S.tpTolPct ?? 1.5; lbl('tpTolPct','%'); tpSrcUI();
+  $('tp1On').checked = S.tp1On !== false; $('tp1Pct').value = S.tp1Pct ?? 50; lbl('tp1Pct','%'); $('tp1BE').checked = S.tp1BE !== false; tp1UI();
   $('session').value = S.session || '';
   $('autoBracket').checked = S.autoBracket !== false;
   $('newsFilter').checked = S.newsFilter !== false;
@@ -579,6 +590,7 @@ function save(){
   const b = { broker:$('broker').value, market:$('market').value, orderType:$('orderType').value, fundAccount:$('fundAccount').value.trim(), sizeMode:$('sizeMode').value, dryRun:!live, autoBracket:$('autoBracket').checked, session:$('session').value, trailOn:$('trailOn').checked, trailStart:Number($('trailStart').value), trailPct:Number($('trailPct').value), newsFilter:$('newsFilter').checked };
   ['amount','sizePct','tpPct','slPct','dailyProfitTarget','dailyLossLimit','minPrice','maxPrice','maxPerDay','offsetPct'].forEach(k=>b[k]=Number($(k).value));
   b.tpSource=$('tpSource').value; b.tpTolPct=Number($('tpTolPct').value);
+  b.tp1On=$('tp1On').checked; b.tp1Pct=Number($('tp1Pct').value); b.tp1BE=$('tp1BE').checked;
   if (b.minPrice > b.maxPrice) return toast('⚠️ أقل سعر أكبر من أعلى سعر');
   post(b);
 }
@@ -953,8 +965,8 @@ async function loadChart(fit){
   chBars=c; chIndicators(c); chUserLines();
   chLines.forEach(l=>cs.removePriceLine(l)); chLines=[];
   const L=(price,color,title,style)=>price&&chLines.push(cs.createPriceLine({price:+price,color,lineWidth:2,lineStyle:style,axisLabelVisible:true,title}));
-  lvl={tp:null,sl:null,pos:p};
-  L(p.entry,'#3b82f6',p.ext?'متوسط التكلفة':'دخول',0); if(!S.trailOn&&p.tp){ L(p.tp,'#22c55e','🎯 هدف ⇕',2); lvl.tp=chLines[chLines.length-1]; } if(p.sl){ L(p.sl,'#ef4444','🛑 وقف ⇕',2); lvl.sl=chLines[chLines.length-1]; } if(S.trailOn&&p.entry) L(p.trailStop||(+p.entry*(1+(S.trailStart||0)/100)),'#f59e0b',p.trailStop?'📈 متحرك':'📈 يبدأ',1);
+  lvl={tp:null,tp1:null,sl:null,pos:p};
+  L(p.entry,'#3b82f6',p.ext?'متوسط التكلفة':'دخول',0); if(p.tp1&&!p.tp1Done){ L(p.tp1,'#16a34a','🎯 هدف 1 · بيع النص ⇕',2); lvl.tp1=chLines[chLines.length-1]; } if(!S.trailOn&&p.tp){ L(p.tp,'#22c55e',(p.tp1||p.tp1Done)?'🎯 هدف 2 ⇕':'🎯 هدف ⇕',2); lvl.tp=chLines[chLines.length-1]; } if(p.sl){ L(p.sl,'#ef4444','🛑 وقف ⇕',2); lvl.sl=chLines[chLines.length-1]; } if(S.trailOn&&p.entry) L(p.trailStop||(+p.entry*(1+(S.trailStart||0)/100)),'#f59e0b',p.trailStop?'📈 متحرك':'📈 يبدأ',1);
   // أوامر سهم المعلّقة على السهم ده (بيع فوق السعر = هدف معلّق)
   OO.filter(o=>o.symbol===p.symbol).forEach(o=>L(o.price,o.side==='SELL'?'#f97316':'#60a5fa',(o.side==='SELL'?'🔴 بيع معلّق ':'🟢 شراء معلّق ')+o.qty,2));
   // علامة الدخول على الشمعة
@@ -1203,7 +1215,7 @@ async function gridRender(){
     if(CHO.vwap){ const vw=[]; let day=null,pv=0,vv=0; for(const x of c){ const dd=new Date(x.time*1000).toLocaleDateString('en-US',{timeZone:'America/New_York'}); if(dd!==day){day=dd;pv=0;vv=0;} pv+=(x.high+x.low+x.close)/3*(x.volume||0); vv+=(x.volume||0); if(vv>0) vw.push({time:x.time,value:pv/vv}); } g.vw.setData(vw); } else g.vw.setData([]);
     g.lines.forEach(l=>g.cs.removePriceLine(l)); g.lines=[];
     const L=(price,color,title,style)=>price&&g.lines.push(g.cs.createPriceLine({price:+price,color,lineWidth:2,lineStyle:style,axisLabelVisible:true,title}));
-    L(p.entry,'#3b82f6','دخول',0); if(p.tp) L(p.tp,'#22c55e','🎯',2); if(p.sl) L(p.sl,'#ef4444','🛑',2);
+    L(p.entry,'#3b82f6','دخول',0); if(p.tp1&&!p.tp1Done) L(p.tp1,'#16a34a','🎯1',2); if(p.tp) L(p.tp,'#22c55e',(p.tp1||p.tp1Done)?'🎯2':'🎯',2); if(p.sl) L(p.sl,'#ef4444','🛑',2);
     OO.filter(o=>o.symbol===p.symbol).forEach(o=>L(o.price,o.side==='SELL'?'#f97316':'#60a5fa',(o.side==='SELL'?'🔴 ':'🟢 ')+o.qty,2));
     const ot=Math.floor(new Date(p.openedAt).getTime()/1000); const bar=[...c].reverse().find(x=>x.time<=ot);
     g.cs.setMarkers(bar&&!p.ext?[{time:bar.time,position:'belowBar',color:'#3b82f6',shape:'arrowUp',text:'شراء '+p.qty}]:[]);
@@ -1216,19 +1228,19 @@ async function gridRender(){
 
 // ===== drag the target / stop lines on the chart =====
 const fmtP=v=>v>=1?(+v).toFixed(2):(+v).toFixed(4);
-function lvlAt(y){ for(const k of ['tp','sl']){ const ln=lvl[k]; if(!ln) continue; const yy=cs.priceToCoordinate(ln.options().price); if(yy!=null&&Math.abs(yy-y)<=8) return k; } return null; }
+function lvlAt(y){ for(const k of ['tp1','tp','sl']){ const ln=lvl[k]; if(!ln) continue; const yy=cs.priceToCoordinate(ln.options().price); if(yy!=null&&Math.abs(yy-y)<=8) return k; } return null; }
 function chY(e){ const r=$('chBox').getBoundingClientRect(); const t=e.touches?e.touches[0]:e; return t.clientY-r.top; }
 function dragStart(e){ if(!cs) return; const k=lvlAt(chY(e)); if(!k) return; drag=k; chart.applyOptions({handleScroll:false,handleScale:false}); e.preventDefault(); e.stopPropagation(); }
 function dragMove(e){ if(!cs) return; const y=chY(e);
   if(!drag){ $('chBox').style.cursor=lvlAt(y)?'ns-resize':''; return; }
   const p=cs.coordinateToPrice(y); if(p==null||p<=0) return;
-  lvl[drag].applyOptions({price:+fmtP(p), title:(drag==='tp'?'🎯 هدف ':'🛑 وقف ')+fmtP(p)}); e.preventDefault(); }
+  lvl[drag].applyOptions({price:+fmtP(p), title:(drag==='tp1'?'🎯 هدف 1 ':drag==='tp'?'🎯 هدف ':'🛑 وقف ')+fmtP(p)}); e.preventDefault(); }
 async function dragEnd(){ if(!drag) return; const k=drag; drag=null; chart.applyOptions({handleScroll:true,handleScale:true});
   const pos=lvl.pos; const price=+lvl[k].options().price; const last=(pos&&pos.lastPrice)||null;
-  const sellsNow = last && ((k==='tp'&&price<=last)||(k==='sl'&&price>=last));
+  const sellsNow = last && (((k==='tp'||k==='tp1')&&price<=last)||(k==='sl'&&price>=last));
   if(sellsNow && !confirm('السعر الحالي '+last+' — الخط ده هيخلي البوت يبيع فوراً. متأكد؟')){ loadPositions(); return; }
   try{ const r=await fetch('/api/bot/positions/'+pos._id+'/levels',{method:'POST',headers:{...H,'Content-Type':'application/json'},body:JSON.stringify({[k]:price})});
-    if(!r.ok) throw new Error(r.status); toast((k==='tp'?'🎯 الهدف بقى $':'🛑 الوقف بقى $')+fmtP(price)+' — البوت بيستخدمه فوراً'); }
+    if(!r.ok) throw new Error(r.status); toast((k==='tp1'?'🎯 الهدف الأول بقى $':k==='tp'?'🎯 الهدف بقى $':'🛑 الوقف بقى $')+fmtP(price)+' — البوت بيستخدمه فوراً'); }
   catch(e){ toast('❌ ما اتحفظش: '+e.message); }
   loadPositions(); }
 (function(){ const b=$('chBox'); b.addEventListener('mousedown',dragStart,true); b.addEventListener('touchstart',dragStart,{capture:true,passive:false});
