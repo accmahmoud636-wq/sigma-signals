@@ -13,7 +13,7 @@ const mongoose = require('mongoose');
 const { chromium } = require('playwright');
 
 // الإعدادات بتتقرا من منصة MILLIONAIRE (صفحة 🤖 بوت سهم) قبل كل إشارة
-const DEFAULTS = { paused: false, dryRun: true, amount: 100, offsetPct: 0.5, tpPct: 5, slPct: 3,
+const DEFAULTS = { paused: false, dryRun: true, amount: 100, offsetPct: 0.5, tpPct: 5, slPct: 3, tradePin: '', trailOn: false, trailStart: 5, trailPct: 2, newsFilter: true,
                    minPrice: 3, maxPrice: 5, maxPerDay: 5, session: '', broker: 'sahm',
                    sizeMode: 'fixed', sizePct: 10, market: 'US', orderType: 'market', fundAccount: '', dailyProfitTarget: 0, dailyLossLimit: 0, autoBracket: true };
 let C = { ...DEFAULTS };
@@ -40,17 +40,74 @@ fs.mkdirSync(SHOTS, { recursive: true });
 
 // ---------- تليجرام ----------
 let Logs; // collection botlogs (سجل التطبيق في المنصة)
+
+// ── صياغة رسمية: كل رسائل السجل وتيليجرام وحالة المنصة تمر من هنا (لا تمس محددات المتصفح) ──
+const FORMAL = [
+  [/ما اتنفذش/g, 'لم يُنفَّذ'], [/اتنفذ فعلاً/g, 'نُفِّذ فعلياً'], [/اتنفذ/g, 'نُفِّذ'],
+  [/ما اتبعتش/g, 'لم يُرسَل'], [/اتبعت لسهم/g, 'أُرسل إلى سهم'], [/اتبعت/g, 'أُرسل'],
+  [/اتباعت/g, 'بِيعت'], [/اتباع نص/g, 'تم بيع نصف'], [/اتباع/g, 'تم بيع'],
+  [/اتلغى/g, 'أُلغي'], [/اتلغت/g, 'أُلغيت'], [/اتحفظ/g, 'حُفظ'], [/اتحدثت/g, 'تم تحديثها'], [/اتحدّث/g, 'تم تحديثه'],
+  [/اتحوّلت لسوق/g, 'تم التحويل إلى سوق'], [/اتحوّلت للمحفظة/g, 'تم التحويل إلى المحفظة'], [/اتحوّلت لـ ?/g, 'تم التحويل إلى '],
+  [/اتقفلت/g, 'أُغلقت'], [/اتقفل/g, 'أُغلق'], [/اتسجّل/g, 'سُجّل'], [/اتسجلت/g, 'سُجّلت'], [/اتسحب/g, 'تم استيراد'],
+  [/اتصوّرت/g, 'تم التقاط'], [/اتنقلت/g, 'نُقلت'], [/اتشال/g, 'أُزيل'], [/اتمسحت/g, 'حُذفت'], [/اتملت/g, 'اكتمل إعدادها'],
+  [/(?<![\u0621-\u064A])اتأكد/g, 'تأكد'], [/(?<![\u0621-\u064A])اتوقف/g, 'تم إيقاف'], [/(?<![\u0621-\u064A])اشتغل/g, 'تم تشغيل'],
+  [/مفيش أي/g, 'لا يوجد أي'], [/مفيش/g, 'لا يوجد'], [/مفيهاش/g, 'لا يتضمن'],
+  [/ما قدرتش أثبّت/g, 'تعذّر تثبيت'], [/ما قدرتش أختار/g, 'تعذّر اختيار'], [/ما قدرتش أضغط على/g, 'تعذّر الضغط على'],
+  [/ما قدرتش أتحوّل/g, 'تعذّر التحويل'], [/ما لقيتش/g, 'لم يُعثر على'],
+  [/ما ظهرتش/g, 'لم تظهر'], [/ما ظهرش/g, 'لم يظهر'], [/ما فتحتش/g, 'لم تُفتح'], [/ما نفعتش/g, 'لم تنجح'], [/ما نفعش/g, 'لم ينجح'], [/ما وصلش/g, 'لم يصل'], [/ما ردّش/g, 'لم يستجب'],
+  [/مش هبيع غير لما أتأكد إن السهم معاك/g, 'لن يُنفَّذ البيع إلا بعد التأكد من وجود السهم لديك'],
+  [/مش قادر أطلع منه/g, 'تعذّر الخروج منه'], [/مش راد/g, 'لا يستجيب'], [/مش هينفذ/g, 'لن ينفّذ'], [/مش هيبيع/g, 'لن يبيع'],
+  [/مش متاحة/g, 'غير متاحة'], [/مش موجود/g, 'غير موجود'], [/مش محفوظ/g, 'غير محفوظ'], [/مش ظاهر/g, 'غير ظاهر'], [/مش مدعوم/g, 'غير مدعوم'],
+  [/مش معروفة/g, 'غير معروفة'], [/مش مسجل دخول/g, 'غير مسجَّل الدخول'], [/مش متأكد/g, 'غير متأكد'], [/مش على/g, 'ليست على'], [/مش داخل/g, 'غير داخل'], [/مش في/g, 'ليس في'], [/(?<![\u0621-\u064A])مش /g, 'غير '],
+  [/لسه مستني التنفيذ/g, 'لا يزال بانتظار التنفيذ'], [/لسه مستنية/g, 'لا تزال بانتظار'], [/لسه طالبة/g, 'لا تزال تطلب'], [/لسه شغالة/g, 'لا تزال فعّالة'], [/(?<![\u0621-\u064A])لسه(?![\u0621-\u064A])/g, 'لا يزال'],
+  [/(?<![\u0621-\u064A])دلوقتي(?![\u0621-\u064A])/g, 'الآن'], [/النهارده/g, 'اليوم'], [/(?<![\u0621-\u064A])عشان(?![\u0621-\u064A])/g, 'لكي'],
+  [/(نافذة|قراءة|صفقة|محاولة) تانية/g, '$1 أخرى'], [/(نافذة|قراءة|صفقة) تاني/g, '$1 أخرى'], [/(?<![\u0621-\u064A])تاني(?![\u0621-\u064A])/g, 'مرة أخرى'], [/تانية/g, 'أخرى'],
+  [/بوت سهم/g, 'نظام سهم'], [/البوت/g, 'النظام'],
+  [/هيدخله لوحده/g, 'سيدخله تلقائياً'], [/لوحده/g, 'تلقائياً'], [/بيفضل/g, 'يبقى'], [/بيتباع/g, 'قيد البيع'], [/بيملا/g, 'يُعدّ'],
+  [/(?<![\u0621-\u064A])بي(?=(?:بيع|شتري|حدّث|حدث|عيد|حاول|ختار|راقب|حدد|ستخدم|سحب|صوّر|دخل|حسب|شتغل|وصل))/g, 'ي'],
+  [/(?<![\u0621-\u064A])هي(?!ئ|كل)(?=[ء-ي])/g, 'سي'], [/(?<![\u0621-\u064A])هت(?=[ء-ي])/g, 'ست'],
+  [/(\S*(?:ة|الأسهم|الأوامر|الطلبات|الخانات|الأزرار|النتائج))\s+اللي(?![\u0621-\u064A])/g, '$1 التي'], [/(?<![\u0621-\u064A])اللي(?![\u0621-\u064A])/g, 'الذي'],
+  [/\s*(ال\S+)\s+دي(?![\u0621-\u064A])/g, ' هذه $1'], [/\s*(ال\S+)\s+ده(?![\u0621-\u064A])/g, ' هذا $1'],
+  [/(?<![\u0621-\u064A])كمان(?![\u0621-\u064A])/g, 'أيضاً'], [/فاضي/g, 'فارغ'], [/فاضية/g, 'فارغة'], [/بإيدك/g, 'يدوياً'], [/ولا حاجة/g, 'لا شيء'], [/كله صح/g, 'كل شيء صحيح'],
+  [/شوف الصورة/g, 'راجع الصورة'], [/(?<![\u0621-\u064A])سيب /g, 'اترك '], [/(?<![\u0621-\u064A])اقفل/g, 'أغلق'], [/اكتبه/g, 'أدخله'], [/(?<![\u0621-\u064A])اكتب /g, 'أدخل '], [/(?<![\u0621-\u064A])جرب /g, 'جرّب '],
+  [/عدّى/g, 'مضى'], [/شلت/g, 'أزيلت'], [/مقفولة/g, 'مغلقة'], [/بفتحها/g, 'ستُفتح'], [/بستخدم/g, 'يُستخدم'], [/برجّعها/g, 'ستُعاد'],
+  [/مستنية/g, 'بانتظار'], [/مستني/g, 'بانتظار'], [/قاعد في/g, 'قائم في'], [/متابعه/g, 'يتابعه'], [/متابعهم/g, 'يتابعهم'],
+  [/ضغطت/g, 'تم الضغط على'], [/\sبس(?=\s*(?:$|[<\n.،—]))/g, ' فقط'], [/\sبس\s/g, ' لكن '],
+  [/القايمة/g, 'القائمة'], [/نتايج/g, 'نتائج'], [/الدايرة الخضرا/g, 'الدائرة الخضراء'], [/زراير/g, 'أزرار'], [/زرار/g, 'زر'],
+  [/وضع التجربة/g, 'وضع المحاكاة'], [/تجربة:/g, 'محاكاة:'], [/تنفيذ حقيقي/g, 'تنفيذ فعلي'],
+];
+function formal(text) {
+  if (text == null) return text;
+  let s = String(text);
+  if (!/[؀-ۿ]/.test(s)) return s;
+  for (const [re, to] of FORMAL) s = s.replace(re, to);
+  return s;
+}
+
 function log(msg, level = 'info') {
+  msg = formal(msg);
   console.log(level === 'error' ? '✖' : '•', msg);
   if (Logs) Logs.insertOne({ level, msg: String(msg).replace(/<[^>]+>/g, ''), at: new Date() }).catch(() => {});
 }
 function tg(text, level) {
+  text = formal(text);
   log(text, level);
   const token = C.tgToken || process.env.TG_TOKEN, chat = C.tgChatId || process.env.TG_CHAT_ID;
   if (!token || !chat) return;
   const p = `/bot${token}/sendMessage?chat_id=${chat}&parse_mode=HTML&text=${encodeURIComponent(text)}`;
   https.get({ hostname: 'api.telegram.org', path: p }).on('error', () => {});
 }
+// Telegram message with inline buttons: rows = [[{text, data}], ...] (presses are handled by the platform webhook)
+function tgButtons(text, rows) {
+  text = formal(text);
+  log(text);
+  const token = C.tgToken || process.env.TG_TOKEN, chat = C.tgChatId || process.env.TG_CHAT_ID;
+  if (!token || !chat) return;
+  const kb = JSON.stringify({ inline_keyboard: rows.map((r) => r.map((x) => ({ text: x.text, callback_data: x.data }))) });
+  const p = `/bot${token}/sendMessage?chat_id=${chat}&parse_mode=HTML&text=${encodeURIComponent(text)}&reply_markup=${encodeURIComponent(kb)}`;
+  https.get({ hostname: 'api.telegram.org', path: p }).on('error', () => {});
+}
+const posButtons = (id) => [[{ text: '🔴 بيع الآن', data: `pos:${id}:sell` }, { text: '✂️ بيع النص', data: `pos:${id}:half` }], [{ text: '🛡️ الوقف على الدخول', data: `pos:${id}:be` }]];
 
 // ---------- حالة اليوم (عدد الصفقات والأسهم) ----------
 const STATE_FILE = path.join(__dirname, 'state.json');
@@ -84,7 +141,7 @@ async function openBrowser() {
     args: ['--disable-blink-features=AutomationControlled'],
   });
   // أي ضغطة/تحميل ليه حد أقصى — من غيره ممكن البوت يستنى للأبد ويقف
-  ctx.setDefaultTimeout(20000); ctx.setDefaultNavigationTimeout(45000);
+  ctx.setDefaultTimeout(10000); ctx.setDefaultNavigationTimeout(45000);
   await preloadSession().catch((e) => console.log('preload:', e.message));
   page = ctx.pages()[0] || (await ctx.newPage());
   page.on('crash', () => log('💥 صفحة سهم وقعت (crash)', 'warn'));
@@ -92,7 +149,9 @@ async function openBrowser() {
   page.on('request', async (rq) => {
     try {
       const u = rq.url();
-      if (rq.method() === 'GET' || !/sahmcapital\.com/.test(u) || !/trade\/order/i.test(u) || /query/i.test(u)) return;
+      const watching = Date.now() < orderWatchUntil && rq.method() !== 'GET' && /sahmcapital\.com/.test(u) && !/query|heart|log|track|collect|coupon|available-list|sentry/i.test(u);
+      if (watching) log('📤 طلب اتبعت لسهم بعد الإرسال: ' + u.replace(/^https?:\/\//, '').split('?')[0]);
+      if (!watching && (rq.method() === 'GET' || !/sahmcapital\.com/.test(u) || !/trade\/order/i.test(u) || /query/i.test(u))) return;
       const h = rq.headers(); for (const k of Object.keys(h)) if (/cookie|authorization|token/i.test(k)) h[k] = '(موجود)';
       await mongoose.connection.collection('sahmorderreq').insertOne({ url: u, method: rq.method(), headers: h, post: (rq.postData() || '').slice(0, 3000), at: new Date() });
       log('🧩 اتسجّل طلب الأمر: ' + u.replace(/^https?:\/\//, '').split('?')[0]);
@@ -102,6 +161,11 @@ async function openBrowser() {
   // نسجّل بيانات الحساب اللي سهم بتجيبها (المحفظة، الأسهم، الرصيد) — عشان نعرضها في المنصة
   page.on('response', async (r) => {
     try {
+      if (Date.now() < orderWatchUntil && r.request().method() !== 'GET' && /sahmcapital\.com/.test(r.url()) && !/query|heart|log|track|collect|coupon|available-list|sentry/i.test(r.url())) {
+        const body = (await r.text().catch(() => '')).replace(/\s+/g, ' ').slice(0, 300);
+        log(`📥 رد سهم على الأمر (${r.status()}): ${body}`);
+        lastOrderReply = body;
+      }
       const u = r.url();
       if (!/sahmcapital\.com/.test(u) || /quoteapi|recaptcha|\/hq\//.test(u)) return;
       const t = r.request().resourceType(); if (t !== 'xhr' && t !== 'fetch') return;
@@ -114,8 +178,11 @@ async function openBrowser() {
         const ex = (req.match(/exchangeType=(\w+)/) || [])[1] || lastExchange;
         const mk = ex ? (ex === 'S' ? 'SA' : 'US') : null;
         let data = null; try { data = JSON.parse(body).data; } catch (_) {}
-        if (mk && data) {
-          const set = { [`${mk}.${pm[1]}`]: data, [`${mk}.at`]: new Date(), [`${mk}.fund`]: (req.match(/fundAccount=(\d+)/) || [])[1] || lastFund };
+        const fundOf = (req.match(/fundAccount=(\d+)/) || query.match(/fundAccount=(\d+)/) || [])[1] || lastFund;
+        // بيانات محفظة تانية (زي التجريبي) ما نخلطهاش ببيانات المحفظة الحقيقية
+        const wrongFund = C.fundAccount && fundOf && String(fundOf) !== String(C.fundAccount);
+        if (mk && data && !wrongFund) {
+          const set = { [`${mk}.${pm[1]}`]: data, [`${mk}.at`]: new Date(), [`${mk}.fund`]: fundOf };
           // متوسط تكلفة كل سهم بنحفظه دايماً — عشان نحسب ربح/خسارة البيع بعد ما السهم يخرج من المحفظة
           for (const h of (data.holdsList || [])) if (h.stockCode && Number(h.costPrice) > 0) set[`${mk}.costs.${String(h.stockCode).replace(/\./g, '_')}`] = Number(h.costPrice);
           await mongoose.connection.collection('sahmportfolio').updateOne({ key: 'sahm' }, { $set: set }, { upsert: true });
@@ -259,6 +326,20 @@ async function ensureLoggedIn() {
 }
 
 // قفل الجولات التعريفية والنوافذ المنبثقة في سهم
+// نقفل أي نافذة/رسالة مفتوحة فوق التذكرة (زي "تم إرسال الأمر") — في خطوة واحدة سريعة
+async function closeDialogs() {
+  await page.evaluate(() => {
+    const vis = (e) => e && e.getClientRects().length;
+    // النوافذ المفتوحة ما عدا تذكرة التداول نفسها (اللي فيها "إرسال الأمر")
+    const boxes = [...document.querySelectorAll('.n-modal, .n-dialog, [role=dialog]')].filter((d) => vis(d) && !/إرسال الأمر/.test(d.innerText));
+    for (const d of boxes) {
+      const ok = [...d.querySelectorAll('button')].filter(vis).find((b) => /^\s*(حسناً|حسنا|تم|موافق|إغلاق|اغلاق|فهمت|OK|Close)\s*$/i.test(b.innerText));
+      if (ok) { ok.click(); continue; }
+      const x = d.querySelector('.n-dialog__close, .n-card-header__close, .n-base-close');
+      if (vis(x)) x.click();
+    }
+  }).catch(() => {});
+}
 async function dismissPopups() {
   for (let i = 0; i < 5; i++) {
     const skip = page.getByRole('button', { name: /^\s*(تخطي|حسناً|فهمت|تم)\s*$/ }).locator('visible=true').first();
@@ -334,10 +415,32 @@ function usRegularSession() {
   const d = ny.getDay(), m = ny.getHours() * 60 + ny.getMinutes();
   return d >= 1 && d <= 5 && m >= 9 * 60 + 30 && m < 16 * 60;
 }
-const useMarketOrder = () => C.orderType !== 'limit' && (C.market === 'SA' || usRegularSession());
+// أمر محدد دايماً (شراء وبيع) — عشان يشتغل في البري ماركت والافتر ماركت كمان
+// الشراء: سعر الإشارة + offsetPct (افتراضي 0.5%) | البيع: السعر الحالي - 1% عشان يتنفذ على طول
+const useMarketOrder = () => false;
 
 // ---------- الخروج التلقائي: بيع سوق فوراً عند الهدف الأول أو الوقف ----------
 // السعر اللحظي من Yahoo (كل ثانيتين) — مع ما قبل/بعد الافتتاح
+// News filter: skip a signal when the stock has dilution / distress news in the last 36h (Yahoo news search)
+const BAD_NEWS = /offering|priced|registered direct|private placement|at-the-market|ATM program|shelf registration|warrants?\b|reverse (stock )?split|dilut|delist|bankrupt|chapter 11|going concern|nasdaq (notice|deficiency)/i;
+function badNews(symbol) {
+  return new Promise((resolve) => {
+    const req = https.get({ hostname: 'query1.finance.yahoo.com', path: `/v1/finance/search?q=${encodeURIComponent(symbol)}&quotesCount=0&newsCount=10`,
+      headers: { 'User-Agent': 'Mozilla/5.0' }, timeout: 3000 }, (r) => {
+      let d = ''; r.on('data', (c) => (d += c)); r.on('end', () => {
+        try {
+          const since = Date.now() / 1000 - 36 * 3600;
+          const hit = (JSON.parse(d).news || []).find((n) => (n.providerPublishTime || 0) >= since && BAD_NEWS.test(n.title || '')
+            && (!n.relatedTickers || n.relatedTickers.map((t) => String(t).toUpperCase()).includes(symbol)));
+          resolve(hit ? hit.title : null);
+        } catch (_) { resolve(null); }
+      });
+    });
+    req.on('timeout', () => { req.destroy(); resolve(null); });
+    req.on('error', () => resolve(null));
+  });
+}
+
 function livePrice(symbol) {
   return new Promise((resolve) => {
     const req = https.get({ hostname: 'query1.finance.yahoo.com', path: `/v8/finance/chart/${encodeURIComponent(symbol)}?interval=1m&range=1d&includePrePost=true`,
@@ -358,34 +461,119 @@ function livePrice(symbol) {
 // بيع فوري من التذكرة المفتوحة: سوق في الجلسة العادية، وبرّها محدد تحت السعر بـ 1% (عشان يتنفذ على طول)
 async function sellNow(symbol, qty, price) {
   const t0 = Date.now();
-  const mkt = useMarketOrder();
-  const panel = await prepareTicket();
+  await closeDialogs();
+  const panel = await freshTicketWithSymbol(symbol);
   await setSide(panel, 'بيع');
-  await pickIn(panel, 1, mkt ? /السوق/ : /المحدد/);
-  await selectSymbol(panel, symbol);
-  await setSide(panel, 'بيع');
-  if (!mkt) await (await priceField(panel)).fill(String(round(price * 0.99)));
+  await setTradingSession(panel);
+  await (await priceField(panel)).fill(String(round(price * 0.99)));
   await (await qtyField(panel)).fill(String(qty));
-  const txt = await panel.innerText().catch(() => '');
-  if (!/بيع/.test(txt)) throw new Error('التذكرة مش على بيع');
   if (await isDemo()) throw new Error('الصفحة على التداول التجريبي — البيع اتلغى');
-  await panel.getByText('إرسال الأمر').locator('visible=true').first().click();
-  await sleep(600);
-  const ok = page.getByRole('button', { name: /^\s*(تأكيد|موافق|إرسال|تأكيد الأمر)\s*$/ }).locator('visible=true').last();
-  if (await ok.count()) await ok.click();
-  log(`⚡ بيع ${mkt ? 'سوق' : 'محدد'} ${qty} ${symbol} — اتبعت بعد ${((Date.now() - t0) / 1000).toFixed(1)} ث`);
-  await sleep(700);
+  await assertRealFund(panel);
+  orderWatchUntil = Date.now() + 40000; lastOrderReply = '';
+  pinJustAccepted = false;
+  await submitOrder(panel, 'بيع');
+  await confirmOrder();
+  if (pinJustAccepted) {
+    // the password only unlocks trading - Sahm needs the order submitted again after unlocking
+    pinJustAccepted = false;
+    log('Trading unlocked - submitting the order again');
+    await sleep(600);
+    orderWatchUntil = Date.now() + 20000; lastOrderReply = '';
+    await submitOrder((await ticketPanel()) || panel, 'بيع');
+    await confirmOrder();
+  }
+  if (!(await verifySent(symbol))) throw new Error('ضغطت إرسال البيع بس مفيش طلب وصل لسهم');
+  { const rej = orderRejection(lastOrderReply); if (rej) throw new Error('سهم رفضت أمر البيع: ' + rej); }
+  log(`⚡ بيع محدد ${qty} ${symbol} @ ${round(price * 0.99)} — اتبعت بعد ${((Date.now() - t0) / 1000).toFixed(1)} ث`);
   pushShot(`بعد بيع ${qty} ${symbol}`).catch(() => {});
-  await setSide(panel, 'شراء').catch(() => {}); // نرجّع التذكرة جاهزة للشراء
-  return mkt;
+  setSide(panel, 'شراء').catch(() => {}); // نرجّع التذكرة جاهزة للشراء
+  return false;
 }
 
+// أمر الشراء بيفضل "pending" لحد ما السهم يظهر فعلاً في محفظة سهم — ساعتها بس البوت يبدأ يراقب الهدف/الوقف
+async function holdsOf(mkt) {
+  const pf = await mongoose.connection.collection('sahmportfolio').findOne({ key: 'sahm' }, { projection: { [`${mkt}.queryHoldsList`]: 1, [`${mkt}.fund`]: 1 } });
+  if (pf && pf[mkt] && C.fundAccount && pf[mkt].fund && String(pf[mkt].fund) !== String(C.fundAccount)) return null; // مش المحفظة الحقيقية
+  const l = pf && pf[mkt] && pf[mkt].queryHoldsList && pf[mkt].queryHoldsList.holdsList;
+  return Array.isArray(l) ? l : null;
+}
+async function checkPending(col) {
+  const pend = await col.find({ status: { $in: ['pending', 'unfilled', 'rejected'] } }).sort({ openedAt: -1 }).toArray();
+  // الكمية اللي في المحفظة بتتوزع على الأوامر — نفس السهم ممكن يكون ليه كذا أمر قديم ما اتنفذش،
+  // فمش كل أمر معلّق على نفس الرمز يتحسب "اتنفذ" لمجرد إن السهم ظهر في المحفظة
+  const freeBy = {};
+  const free = async (mkt, sym, holds) => {
+    const k = mkt + ':' + sym;
+    if (freeBy[k] == null) {
+      const h = holds.find((x) => String(x.stockCode).toUpperCase() === sym);
+      const have = h ? Number(h.currentAmount || h.enableAmount || 0) : 0;
+      const open = await col.find({ symbol: sym, market: mkt, status: { $in: ['open', 'closing'] } }).toArray();
+      freeBy[k] = have - open.reduce((a, o) => a + (Number(o.qty) || 0), 0);
+    }
+    return k;
+  };
+  for (const p of pend) {
+    const holds = await holdsOf(p.market);
+    if (!holds) continue;
+    const h = holds.find((x) => String(x.stockCode).toUpperCase() === p.symbol);
+    const k = await free(p.market, p.symbol, holds);
+    const avail = freeBy[k];
+    const age = (Date.now() - new Date(p.openedAt)) / 60000;
+    if (h && avail > 0) {
+      const q = Math.min(avail, Number(p.qty) || avail);
+      freeBy[k] -= q;
+      const entry = Number(h.costPrice) || p.entry;
+      // الهدف والوقف من سعر التنفيذ الحقيقي
+      const tp = round(entry * (1 + (C.tpPct || 5) / 100));
+      // وقف المؤشر يفضل زي ما هو (سعر ثابت) لو أقل من سعر التنفيذ، وإلا نسبة الإعدادات
+      const keepInd = p.slInd && Number(p.sl) > 0 && Number(p.sl) < entry;
+      const sl = keepInd ? round(Number(p.sl)) : round(entry * (1 - (C.slPct || 3) / 100));
+      await col.updateOne({ _id: p._id }, { $set: { status: 'open', qty: q, entry, tp, sl, filledAt: new Date() } });
+      tgButtons(`✅ <b>اتنفذ فعلاً: ${p.symbol}</b> — ${q} سهم @ ${entry}\n🎯 ${tp} (+${C.tpPct || 5}%) | 🛑 ${sl} (${keepInd ? 'وقف المؤشر ' + (((sl / entry) - 1) * 100).toFixed(1) + '%' : '-' + (C.slPct || 3) + '%'})`, posButtons(p._id));
+    } else if (p.status === 'pending' && age > 15) {
+      // مش تحذير: أمر الليمت لسه قاعد في سهم مستني السعر — البوت متابعه لحد 6 ساعات
+      await col.updateOne({ _id: p._id }, { $set: { status: 'unfilled' } });
+      tg(`⏳ أمر شراء ${p.symbol} @ ${p.orderPrice || p.entry} <b>لسه مستني التنفيذ</b> (عدّى 15 دقيقة)\nالأمر قاعد في سهم والبوت متابعه لحد 6 ساعات — لو السعر وصل واتنفذ هيبعتلك ✅ ويبدأ يراقب الهدف والوقف.\nلو مش عاوزه تاني: الغيه من سهم ← الأوامر`);
+    } else if ((p.status === 'unfilled' || p.status === 'rejected') && age > 360) {
+      await col.updateOne({ _id: p._id }, { $set: { status: 'expired' } });
+    }
+  }
+  // تنضيف: لو فيه صفقات مفتوحة على نفس السهم كميتها أكتر من اللي في المحفظة (اتحسبت أكتر من مرة)
+  // نشيل الزيادة من المتابعة من غير بيع — عشان البوت ما يبيعش نفس الأسهم مرتين
+  const open = await col.find({ status: 'open' }).sort({ openedAt: 1 }).toArray();
+  const seen = {};
+  for (const o of open) {
+    const holds = await holdsOf(o.market);
+    if (!holds) continue;
+    const k = o.market + ':' + o.symbol;
+    if (seen[k] == null) {
+      const h = holds.find((x) => String(x.stockCode).toUpperCase() === o.symbol);
+      seen[k] = h ? Number(h.currentAmount || h.enableAmount || 0) : 0;
+      if (seen[k] <= 0) seen[k] = -1;
+    }
+    if (seen[k] === -1) continue; // السهم مش في المحفظة خالص — ده شغل البيع (بيقفلها لوحده)، مش تكرار
+    if (seen[k] >= (Number(o.qty) || 0)) { seen[k] -= Number(o.qty) || 0; continue; }
+    if (seen[k] > 0) { await col.updateOne({ _id: o._id }, { $set: { qty: seen[k] } }); seen[k] = 0; continue; }
+    await col.updateOne({ _id: o._id }, { $set: { status: 'closed', closedAt: new Date(), reason: 'مكررة — نفس الأسهم متابعة في صفقة تانية' } });
+    tg(`🧹 ${o.symbol}: شلت صفقة مكررة من المتابعة (من غير بيع) — الأسهم اللي في المحفظة متابعة في صفقة واحدة بس`);
+  }
+}
+
+let monitorPausedLogged = false;
 const closingNow = new Set();
 let monitorWarned = false;
+const suspectPx = new Map();
 async function monitorPositions() {
   const col = mongoose.connection.collection('botpositions');
+  await checkPending(col).catch((e) => log('checkPending: ' + e.message, 'warn'));
   const open = await col.find({ status: 'open' }).toArray();
   if (!open.length) return;
+  // No exits while the US market is closed (Riyadh ~04:00-12:00): quotes are stale/overnight and Sahm can't execute
+  if ((C.market || 'US') === 'US' && usSession() === 'closed') {
+    if (!monitorPausedLogged) { monitorPausedLogged = true; log('US market closed - target/stop monitoring paused until pre-market'); }
+    return;
+  }
+  monitorPausedLogged = false;
   const Signals = mongoose.connection.collection('signals');
   await Promise.all(open.map(async (p) => {
     if (closingNow.has(String(p._id))) return;
@@ -398,30 +586,79 @@ async function monitorPositions() {
       if (!monitorWarned) { monitorWarned = true; log('⚠️ مصدر السعر اللحظي مش راد — بستخدم سعر محفظة سهم (أبطأ)', 'warn'); }
     }
     let reason = null;
-    if (px != null && p.tp && px >= p.tp) reason = '🎯 الهدف الأول';
+    // manual action from the platform or Telegram buttons
+    if (p.action === 'sell') reason = '🔴 بيع يدوي من المنصة';
+    else if (p.action === 'half') reason = '✂️ بيع النص من المنصة';
+    // أعلى سعر وصله السهم من وقت الدخول (للهدف المتحرك)
+    const peak = Math.max(Number(p.peak) || 0, px || 0, Number(p.entry) || 0);
+    if (px != null && peak > (Number(p.peak) || 0)) await col.updateOne({ _id: p._id }, { $set: { peak } });
+    if (C.trailOn && p.entry) {
+      const startPx = p.entry * (1 + (Number(C.trailStart) || 0) / 100);
+      const trailing = peak >= startPx;
+      const tStop = trailing ? peak * (1 - (Number(C.trailPct) || 2) / 100) : null;
+      if (trailing && !p.trailing) { await col.updateOne({ _id: p._id }, { $set: { trailing: true } }); tg(`📈 ${p.symbol}: الهدف المتحرك اشتغل (القمة ${round(peak)}) — هيبيع لو رجع ${C.trailPct}%`); }
+      if (trailing) await col.updateOne({ _id: p._id }, { $set: { trailStop: round(Math.max(tStop, p.sl || 0)) } });
+      if (px != null && trailing && px <= tStop && px > p.entry * 0.98) reason = `📈 هدف متحرك (القمة ${round(peak)})`;
+      else if (px != null && p.sl && px <= p.sl) reason = '🛑 الوقف';
+    } else if (px != null && p.tp && px >= p.tp) reason = '🎯 الهدف +' + (C.tpPct || 5) + '%';
     else if (px != null && p.sl && px <= p.sl) reason = '🛑 الوقف';
-    else {
-      const sg = p.signalId ? await Signals.findOne({ _id: p.signalId }, { projection: { status: 1 } }) : null;
-      if (sg && sg.status && sg.status !== 'open') reason = '📡 تنبيه خروج من TradingView';
+    // البيع على الهدف أو الوقف بس — تنبيه "الهدف الأول" بتاع المؤشر مش بيبيع (عشان نوصل لـ 5%)
+    // حماية من سعر غلط لحظي: قفزة أكتر من 10% عن آخر سعر مش بتنفّذ بيع إلا لو اتكررت في قراءة تانية
+    let badTick = false;
+    if (reason && !p.action && px != null && Number(p.lastPrice) > 0 && Math.abs(px / Number(p.lastPrice) - 1) > 0.10) {
+      const k = String(p._id), s0 = suspectPx.get(k);
+      if (!s0 || Math.abs(px / s0.px - 1) > 0.03 || Date.now() - s0.t > 30000) {
+        suspectPx.set(k, { px, t: Date.now() });
+        log(`⚠️ ${p.symbol}: سعر مشبوه ${px} (آخر سعر ${p.lastPrice}) — تجاهلته ومستني قراءة تانية قبل أي بيع`, 'warn');
+        reason = null; badTick = true;
+      } else suspectPx.delete(k);
     }
-    if (px != null) await col.updateOne({ _id: p._id }, { $set: { lastPrice: px, lastAt: new Date() } });
+    if (px != null && !badTick) await col.updateOne({ _id: p._id }, { $set: { lastPrice: px, lastAt: new Date() } });
     if (!reason) return;
+    if (px == null) px = Number(p.lastPrice) || Number(p.entry);
+    const half = p.action === 'half';
     closingNow.add(String(p._id));
-    await col.updateOne({ _id: p._id }, { $set: { status: 'closing', reason, triggerPrice: px } });
+    await col.updateOne({ _id: p._id }, { $set: { status: 'closing', reason, triggerPrice: px }, $unset: { action: '' } });
     working = true;
     tradeChain = tradeChain.then(async () => {
       working = true;
       try {
         if (C.dry) { tg(`🧪 تجربة: كان هيبيع ${p.qty} ${p.symbol} (${reason}) عند ${px}`); await col.updateOne({ _id: p._id }, { $set: { status: 'closed', exitPrice: px, closedAt: new Date(), dry: true } }); return; }
+        // أمان: قبل البيع نتأكد إن السهم موجود فعلاً في المحفظة الحقيقية (بيانات محفظة تانية بتتجاهل)
+        const holds = await holdsOf(p.market);
+        if (!holds) {
+          await col.updateOne({ _id: p._id }, { $set: { status: 'open' } });
+          if (!p.waitWarned) { await col.updateOne({ _id: p._id }, { $set: { waitWarned: true } }); log(`⏳ ${p.symbol}: بيانات المحفظة الحقيقية مش جاهزة — مش هبيع غير لما أتأكد إن السهم معاك`, 'warn'); }
+          return;
+        }
+        const h = holds.find((x) => String(x.stockCode).toUpperCase() === p.symbol);
+        const have = h ? Number(h.enableAmount != null ? h.enableAmount : (h.currentAmount || 0)) : 0;
+        if (have <= 0) {
+          await col.updateOne({ _id: p._id }, { $set: { status: 'closed', closedAt: new Date(), reason: 'مش في المحفظة الحقيقية' } });
+          tg(`ℹ️ ${p.symbol} مش موجود في المحفظة الحقيقية ${C.fundAccount || ''} — اتشال من متابعة البوت من غير بيع`);
+          return;
+        }
+        if (have < p.qty) p.qty = have;
+        if (half && p.qty >= 2) {
+          const sq = Math.floor(p.qty / 2), rest = p.qty - sq;
+          await sellNow(p.symbol, sq, px);
+          const hp = (px - p.entry) * sq;
+          await col.updateOne({ _id: p._id }, { $set: { status: 'open', qty: rest, halfSold: sq, halfPnl: hp, tries: 0 } });
+          tgButtons(`✂️ <b>اتباع نص ${p.symbol}</b> — ${sq} سهم @ ~${px} (${hp >= 0 ? '+' : ''}${hp.toFixed(2)}$)\nفاضل ${rest} سهم والبوت لسه متابعهم`, posButtons(p._id));
+          return;
+        }
         const mkt = await sellNow(p.symbol, p.qty, px);
-        const pnl = (px - p.entry) * p.qty, pct = ((px - p.entry) / p.entry) * 100;
+        const pnl = (px - p.entry) * p.qty + (Number(p.halfPnl) || 0), pct = ((px - p.entry) / p.entry) * 100;
         await col.updateOne({ _id: p._id }, { $set: { status: 'closed', exitPrice: px, closedAt: new Date(), pnl, pct, orderType: mkt ? 'market' : 'limit' } });
-        tg(`${reason === '🛑 الوقف' ? '🛑' : '🎯'} <b>اتباع ${p.symbol}</b> — ${reason}\nكمية ${p.qty} | دخول ${p.entry} → خروج ~${px}\n${pnl >= 0 ? '🟢' : '🔴'} ${pnl.toFixed(2)}$ (${pct.toFixed(2)}%) تقريبي قبل العمولة`);
+        tg(`${reason === '🛑 الوقف' ? '🛑' : reason.startsWith('📈') ? '📈' : '🎯'} <b>اتباع ${p.symbol}</b> — ${reason}\nكمية ${p.qty} | دخول ${p.entry} → خروج ~${px}\n${pnl >= 0 ? '🟢' : '🔴'} ${pnl.toFixed(2)}$ (${pct.toFixed(2)}%) تقريبي قبل العمولة`);
       } catch (e) {
         const tries = (p.tries || 0) + 1;
         await col.updateOne({ _id: p._id }, { $set: { status: tries >= 3 ? 'error' : 'open', tries } });
         tg(`❌ فشل البيع التلقائي ${p.symbol} (محاولة ${tries}/3): ${String(e.message).split('\n')[0].slice(0, 120)}` + (tries >= 3 ? '\n⚠️ بيعه بإيدك من المنصة أو من سهم' : ' — هيحاول تاني'), 'error');
         await pushShot('خطأ في البيع التلقائي ' + p.symbol);
+        // نبدأ المحاولة الجاية من صفحة نضيفة
+        await page.reload({ waitUntil: 'domcontentloaded' }).catch(() => {});
+        await sleep(3000);
       } finally { working = false; closingNow.delete(String(p._id)); }
     }).catch(() => { working = false; closingNow.delete(String(p._id)); });
   }));
@@ -432,7 +669,8 @@ async function monitorPositions() {
 async function ticketPanel() {
   // التذكرة = أصغر div فيه "إرسال الأمر" + خانات إدخال + اختيار المحفظة
   // لازم الخانات نفسها تكون ظاهرة (سهم فيها نسخة مخفية من التذكرة)
-  const p = page.locator('div:visible', { has: page.getByText('إرسال الأمر').locator('visible=true') }).filter({ has: page.locator('input:visible') }).filter({ has: page.locator('.n-select:visible') }).last();
+  const SUBMIT_LABEL = /^\s*\u0625\u0631\u0633\u0627\u0644( \u0627\u0644\u0623\u0645\u0631)?\s*$/; // locked: "send order", unlocked: "send"
+  const p = page.locator('div:visible', { has: page.getByText(SUBMIT_LABEL).locator('visible=true') }).filter({ has: page.locator('input:visible') }).filter({ has: page.locator('.n-select:visible') }).last();
   return (await p.count()) ? p : null;
 }
 async function setSide(panel, side) {
@@ -445,7 +683,7 @@ async function pickIn(panel, idx, re) {
   const cur = (await sel.innerText().catch(() => '')).trim();
   if (re.test(cur)) return true;
   await sel.click().catch(() => {});
-  await sleep(500);
+  await sleep(250);
   // نختار من القايمة المفتوحة بالـ JavaScript مباشرة (القايمة بتتحرك/بتتعمل animation فالضغط العادي بيفشل)
   const res = await page.evaluate(({ src, flags }) => {
     const r = new RegExp(src, flags);
@@ -455,7 +693,7 @@ async function pickIn(panel, idx, re) {
     if (hit) { hit.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })); hit.click(); }
     return { ok: !!hit, texts };
   }, { src: re.source, flags: re.flags }).catch((e) => ({ ok: false, texts: [String(e.message)] }));
-  await sleep(400);
+  await sleep(150);
   const now = (await sel.innerText().catch(() => '')).trim();
   if (!re.test(now)) {
     log(`⚠️ اختيار "${re.source}" في القايمة ${idx + 1} ما نفعش — الاختيارات المتاحة: ${res.texts.join(' ¦ ') || '(القايمة ما فتحتش)'} — المختار دلوقتي: ${now || '—'}`, 'warn');
@@ -464,17 +702,107 @@ async function pickIn(panel, idx, re) {
   }
   return true;
 }
+// أمان: قبل الإرسال نقرأ المحفظة المختارة في التذكرة نفسها — لازم تكون الحقيقية (مش التجريبي)
+async function assertRealFund(panel) {
+  const txt = (await panel.locator('.n-select:visible').nth(0).innerText().catch(() => '')).replace(/\s+/g, ' ').trim();
+  const want = String(C.fundAccount || lastFund || '').trim();
+  if (/تجريبي|demo/i.test(txt)) throw new Error('التذكرة على محفظة التداول التجريبي (' + txt + ') — الأمر اتلغى');
+  if (want && !txt.includes(want)) throw new Error(`المحفظة في التذكرة "${txt || '؟'}" مش ${want} — الأمر اتلغى`);
+  return txt;
+}
+// تذكرة جاهزة على المحفظة الحقيقية — لو لقاها على التجريبي بيصلّحها لوحده ويعيد الفحص (مش بيفشل على طول)
+async function realTicket() {
+  for (let i = 0; i < 3; i++) {
+    if (await isDemo()) { log('🔁 الصفحة على التداول التجريبي — برجّعها للمحفظة الحقيقية', 'warn'); await ensureFund().catch(() => {}); }
+    const panel = await prepareTicket();
+    try { await assertRealFund(panel); return panel; }
+    catch (e) {
+      log(`🔁 ${e.message} — محاولة تصليح ${i + 1}/3`, 'warn');
+      await closeDialogs(); await ensureFund().catch(() => {}); await sleep(800);
+    }
+  }
+  await pushShot('المحفظة الحقيقية مش متاحة في التذكرة');
+  throw new Error('ما قدرتش أثبّت المحفظة الحقيقية ' + (C.fundAccount || '') + ' في التذكرة — الأمر اتلغى (مفيش أي أمر اتبعت)');
+}
+// تحديث بيانات المحفظة (الرصيد/الأسهم/الأوامر) + تجهيز التذكرة تاني
+async function refreshPortfolio() {
+  if (working) return false;
+  await page.reload({ waitUntil: 'domcontentloaded' }).catch(() => {});
+  await page.waitForLoadState('networkidle', { timeout: 12000 }).catch(() => {});
+  if (!working) await realTicket().catch(() => {});
+  return true;
+}
+// زرار الإرسال الحقيقي: "إرسال الأمر" ممكن يكون عنوان التذكرة مش الزرار نفسه — بندوّر على الزرار الفعلي
+async function submitOrder(panel, side) {
+  const info = await panel.evaluate((root, side) => {
+    const vis = (e) => e && e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden';
+    const btns = [...root.querySelectorAll('button')].filter(vis);
+    const list = btns.map((b) => ({ t: b.innerText.replace(/\s+/g, ' ').trim(), cls: b.className, dis: b.disabled || /disabled/.test(b.className) }));
+    const sideRe = side === 'بيع' ? /بيع|Sell/i : /شراء|Buy/i;
+    // الأولوية: زرار فيه "إرسال الأمر" ← زرار رئيسي (primary) فيه شراء/بيع أو تأكيد ← آخر زرار رئيسي
+    let pick = btns.find((b) => /إرسال الأمر|Place Order|Submit/i.test(b.innerText));
+    if (!pick) pick = btns.find((b) => /^\s*\u0625\u0631\u0633\u0627\u0644\s*$/.test(b.innerText));
+    if (!pick) pick = btns.filter((b) => /primary|success|error|warning/.test(b.className) && (sideRe.test(b.innerText) || /تأكيد|إرسال|Confirm/i.test(b.innerText))).pop();
+    if (!pick) pick = btns.filter((b) => /primary|success|error/.test(b.className)).pop();
+    if (pick && !pick.disabled) pick.click();
+    return { list, picked: pick ? pick.innerText.replace(/\s+/g, ' ').trim() : null, disabled: pick ? pick.disabled : null };
+  }, side).catch((e) => ({ err: e.message }));
+  log(`🔘 زراير التذكرة: ${(info.list || []).map((b) => b.t + (b.dis ? '(معطّل)' : '')).filter(Boolean).join(' | ')} ← ضغطت: ${info.picked || 'ولا حاجة'}`);
+  if (!info.picked || info.disabled) { const SUBMIT_RE = /\u0625\u0631\u0633\u0627\u0644 \u0627\u0644\u0623\u0645\u0631|Place Order|Submit/; const el = panel.getByText(SUBMIT_RE).locator('visible=true').last(); if (await el.count().catch(() => 0)) { await el.click({ timeout: 3000 }); log('Submit clicked (text element)'); return; } const pb = page.locator('button:visible').filter({ hasText: /^\s*\u0625\u0631\u0633\u0627\u0644\s*$/ }).last(); if (await pb.count().catch(() => 0)) { await pb.click({ timeout: 3000 }); log('Submit clicked (page button)'); return; } await pushShot('no submit button'); throw new Error('Submit button not found in the ticket'); }
+}
+// بعد الإرسال: لو سهم ما استلمتش أي طلب خلال 4 ثواني نقول بوضوح
+async function verifySent(symbol) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < 8000) { if (lastOrderReply) return true; await sleep(250); }
+  log(`⚠️ ${symbol}: مفيش أي طلب وصل لسهم بعد الضغط على الإرسال — الأمر ما اتبعتش`, 'warn');
+  await pushShot('الأمر ما اتبعتش ' + symbol);
+  return false;
+}
+// Unlock Sahm's trading lock once per session so orders don't stop for the password
+let unlockTriedAt = 0;
+async function unlockTrading() {
+  if (working || !loggedIn || !C.tradePin || usSession() === 'closed') return;
+  if (Date.now() - unlockTriedAt < 4 * 60 * 1000) return;
+  const panel = await ticketPanel().catch(() => null);
+  if (!panel) return;
+  const LOCKED = /^\s*\u0625\u0631\u0633\u0627\u0644 \u0627\u0644\u0623\u0645\u0631\s*$/; // submit label while locked
+  if (!(await panel.getByText(LOCKED).locator('visible=true').count().catch(() => 0))) return; // already unlocked
+  unlockTriedAt = Date.now();
+  const lock = panel.locator('[class*=lock]:visible, svg[class*=lock]:visible, [aria-label*=lock i]:visible').first();
+  let target = (await lock.count().catch(() => 0)) ? lock : null;
+  if (!target) {
+    // the lock icon sits next to the ticket title: pick the small icon closest to the top of the ticket
+    const h = await panel.evaluateHandle((root) => {
+      const vis = (e) => e.getClientRects().length;
+      const r0 = root.getBoundingClientRect();
+      return [...root.querySelectorAll('svg, i, span[class*=icon]')].filter(vis)
+        .map((e) => ({ e, r: e.getBoundingClientRect() })).filter((x) => x.r.top - r0.top < 60 && x.r.width < 40)
+        .sort((a, b2) => a.r.left - b2.r.left).map((x) => x.e.closest('button,span,div') || x.e)[1] || null;
+    }).catch(() => null);
+    target = h && h.asElement ? h.asElement() : null;
+  }
+  if (!target) { log('Trading lock icon not found - the password will be entered with the first order'); return; }
+  await target.click({ timeout: 2000 }).catch(() => {});
+  const ok = await enterPinIfAsked().catch((e) => { log('unlock: ' + e.message, 'warn'); return false; });
+  pinJustAccepted = false;
+  log(ok ? '🔓 Trading unlocked for this session' : 'Unlock: no password dialog appeared');
+}
+setInterval(() => { unlockTrading().catch(() => {}); }, 60 * 1000);
 let ticketAt = 0;
+let orderWatchUntil = 0, lastOrderReply = '', pinJustAccepted = false;
 async function prepareTicket() {
   let panel = await ticketPanel();
   if (!panel) { await openTicketSearch(); panel = await ticketPanel(); }
   if (!panel) throw new Error('تذكرة التداول ما فتحتش');
   // المحفظة (الأمريكي = رقم المحفظة الحالية، مثلاً 800906239 الهامش)
   const fund = String(C.fundAccount || lastFund || '').trim();
-  await pickIn(panel, 0, fund ? new RegExp(fund) : /الهامش|الرئيسية/);
+  if (!(await pickIn(panel, 0, fund ? new RegExp(fund) : /الهامش|الرئيسية/))) {
+    await sleep(300);
+    if (!(await pickIn(panel, 0, fund ? new RegExp(fund) : /الهامش|الرئيسية/))) throw new Error('ما قدرتش أختار المحفظة الحقيقية ' + (fund || '') + ' في التذكرة');
+  }
   await pickIn(panel, 1, useMarketOrder() ? /السوق/ : /المحدد/);
   await setSide(panel, 'شراء');
-  if (Date.now() - ticketAt > 10 * 60 * 1000) { ticketAt = Date.now(); log('🎫 تذكرة التداول مفتوحة وجاهزة — مستنية الإشارة'); }
+  if (Date.now() - ticketAt > 3 * 3600 * 1000) { ticketAt = Date.now(); log('🎫 تذكرة التداول مفتوحة وجاهزة — مستنية الإشارة'); }
   return panel;
 }
 
@@ -486,22 +814,30 @@ const SEARCH_PH = /رمز أو اسم الشركة|Symbol or company name/;
 async function selectSymbol(panel, symbol) {
   const sym = symbol.toUpperCase();
   const esc = sym.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  // لو التذكرة فاضية: نضغط نص "رمز أو اسم الشركة". لو فيها سهم من قبل (النص اختفى): نضغط على خانة السهم نفسها
+  // نقفل أي قايمة مفتوحة من الإشارة اللي قبلها
+  await page.keyboard.press('Escape').catch(() => {});
   let box = page.getByRole('textbox', { name: SEARCH_PH }).locator('visible=true').first();
   if (!(await box.count())) {
-    const ph = page.getByText(SEARCH_PH).locator('visible=true').first();
-    if (await ph.count()) await ph.click();
-    else {
-      const p = panel || (await ticketPanel());
-      const first = p ? p.locator('.n-input:visible, .n-base-selection:visible, input:visible').first() : null;
-      if (first && await first.count()) await first.click();
+    // التذكرة ممكن تكون فاضية (فيها نص "رمز أو اسم الشركة") أو فيها سهم من قبل → نجرب كذا هدف وكل ضغطة ليها وقت قصير
+    const p = panel || (await ticketPanel()) || page;
+    const targets = [
+      page.getByText(SEARCH_PH).locator('visible=true').first(),
+      p.locator('.n-base-selection:visible').first(),
+      p.locator('.n-input:visible').first(),
+      p.locator('input:visible').first(),
+    ];
+    for (const t of targets) {
+      if (!(await t.count().catch(() => 0))) continue;
+      await tryClick(t);
+      await sleep(150);
+      box = page.getByRole('textbox', { name: SEARCH_PH }).locator('visible=true').first();
+      if (await box.count()) break;
     }
-    await sleep(300);
-    box = page.getByRole('textbox', { name: SEARCH_PH }).locator('visible=true').first();
-    if (!(await box.count())) box = (panel || (await ticketPanel()) || page).locator('input:visible').first();
+    if (!(await box.count())) box = p.locator('input:visible').first();
   }
   await box.waitFor({ state: 'visible', timeout: 5000 });
-  await box.click().catch(() => {});
+  await tryClick(box);
+  await box.fill('').catch(() => {});
   await box.fill(sym);
   log(`🔎 كتبت ${sym} في خانة البحث`);
   const result = page.getByText(new RegExp('\\S.*' + esc + '$')).locator('visible=true').first();
@@ -512,8 +848,15 @@ async function selectSymbol(panel, symbol) {
     await pushShot('ما لقيتش ' + sym + ' في البحث');
     throw new Error(`السهم ${sym} ما ظهرش في نتايج البحث (${texts.map((t) => t.replace(/\s+/g, ' ').slice(0, 40)).slice(0, 5).join(' ¦ ') || 'مفيش'})`);
   }
-  await result.click();
-  await sleep(600);
+  if (!(await tryClick(result))) throw new Error('ما قدرتش أضغط على ' + sym + ' في نتايج البحث');
+  await sleep(200);
+}
+// ضغطة سريعة: عادي ← بالقوة ← بالـ JS (من غير ما نستنى 20 ثانية)
+async function tryClick(loc) {
+  try { await loc.click({ timeout: 1500 }); return true; } catch (_) {}
+  try { await loc.click({ timeout: 1000, force: true }); return true; } catch (_) {}
+  try { await loc.evaluate((el) => el.click(), null, { timeout: 1000 }); return true; } catch (_) {}
+  return false;
 }
 // خانات الكمية والسعر بالاسم (زي التسجيل) — ولو ما لقاهاش بالعنوان اللي جنبها
 async function qtyField(panel) {
@@ -525,22 +868,82 @@ async function priceField(panel) {
   return (await a.count()) ? a : fieldByLabel(panel, 'السعر');
 }
 
-// ---------- تنفيذ أمر شراء ----------
-async function placeBuy(sig) {
-  const symbol = sig.symbol.toUpperCase();
+// ---------- حجم الأمر (سعر الليمت + المبلغ + الكمية) ----------
+// أحدث قراءة للقوة الشرائية: من قراءة صفحة المحافظ أو من بيانات المحفظة المحفوظة (تتحدث من ردود سهم نفسها)
+let BPX = null;
+async function loadBP() {
+  try {
+    const pf = await mongoose.connection.collection('sahmportfolio').findOne({ key: 'sahm' }, { projection: { 'US.queryAllAsset': 1, 'US.at': 1, 'US.fund': 1 } });
+    const u = pf && pf.US; const v = u && u.queryAllAsset && u.queryAllAsset.security && Number(u.queryAllAsset.security.buyingPower);
+    if (u && isFinite(v) && u.at && (!C.fundAccount || !u.fund || String(u.fund) === String(C.fundAccount))) BPX = { buyingPower: v, at: u.at, currency: 'USD' };
+  } catch (_) {}
+}
+function bpNow() {
+  const c = [C.account, BPX].filter((a) => a && a.currency === 'USD' && a.buyingPower != null && isFinite(a.buyingPower) && a.at && Date.now() - new Date(a.at).getTime() <= 3 * 3600 * 1000);
+  c.sort((x, y) => new Date(y.at) - new Date(x.at));
+  return c[0] || null;
+}
+function sizeOrder(sig, quiet) {
   const limit = round(sig.price * (1 + C.offsetPct / 100));
   let amount = C.amount;
   if (C.sizeMode === 'percent') {
     const net = C.account && C.account.currency === 'USD' ? C.account.netAssets : null;
     if (net) amount = net * C.sizePct / 100;
-    else log(`نسبة من المحفظة: قيمة الحساب بالدولار مش معروفة — استخدام المبلغ الثابت ${C.amount}$`, 'warn');
+    else if (!quiet) log(`نسبة من المحفظة: قيمة الحساب بالدولار مش معروفة — استخدام المبلغ الثابت ${C.amount}$`, 'warn');
+  }
+  // تقليص المبلغ ليتناسب مع القوة الشرائية المتاحة (قراءة حديثة فقط) — هامش 2% للعمولة والانزلاق
+  const A = bpNow(); let capped = false;
+  if (A) {
+    const room = Math.max(0, Number(A.buyingPower) * 0.98);
+    if (amount > room) { amount = room; capped = true; }
   }
   const qty = Math.floor(amount / (C.orderType === 'limit' ? limit : sig.price * 1.01));
-  const tp = round(sig.tp || sig.price * (1 + C.tpPct / 100));
-  const sl = round(sig.sl || sig.price * (1 - C.slPct / 100));
+  if (capped && !quiet) log(`تم تقليص حجم الأمر ليتناسب مع القوة الشرائية المتاحة (${Number(A.buyingPower).toFixed(2)}$) — الكمية ${qty}`, 'warn');
+  return { limit, amount, qty, capped };
+}
+
+// فحص الرصيد قبل الشراء — من آخر قراءة للقوة الشرائية (بتتحدث كل دقيقة، من غير ما نكلم سهم)
+// بيرجّع رسالة لو الرصيد واضح إنه مش كفاية، و null لو كفاية أو لو الرصيد مش معروف (ساعتها الأمر بيتبعت عادي)
+function fundsProblem(sig) {
+  const a = bpNow();
+  if (!a) return null;
+  const { limit, qty } = sizeOrder(sig, true);
+  const cost = Math.max(qty, 1) * limit;
+  if (qty >= 1 && cost <= a.buyingPower) return null;
+  return `الصفقة محتاجة ~${cost.toFixed(2)}$ والقوة الشرائية ${Number(a.buyingPower).toFixed(2)}$`;
+}
+
+// رد سهم على الأمر: هل فيه رفض؟ (رصيد غير كافي / مرفوض ...) — بيرجّع نص السبب أو null
+function orderRejection(reply) {
+  if (!reply) return null;
+  try {
+    const j = JSON.parse(reply);
+    const m = j && (j.msg || j.message || j.errorMsg || j.error_msg || j.errMsg || '');
+    if (j && (j.success === false || j.ok === false || /^(error|fail|failed|rejected)$/i.test(String(j.status || '')))) return String(m || 'سهم رفضت الأمر').slice(0, 160);
+  } catch (_) { /* مش JSON كامل — نكمّل بالكلمات */ }
+  const hit = reply.match(/(غير كاف\S*|القوة الشرائية\S*|رصيد\S*|مرفوض\S*|رفض\S*|insufficient[^"]{0,60}|buying power[^"]{0,60}|not enough[^"]{0,60}|rejected[^"]{0,60})/i);
+  return hit ? hit[0].slice(0, 160) : null;
+}
+
+// وقف المؤشر: من رسالة التنبيه (slSrc='indicator') وبشرط يكون سعر صحيح أقل من سعر الدخول
+function indStop(sig, ref) {
+  const v = Number(sig && sig.sl);
+  return (sig && sig.slSrc === 'indicator' && v > 0 && v < Number(ref)) ? round(v) : null;
+}
+
+// ---------- تنفيذ أمر شراء ----------
+async function placeBuy(sig) {
+  const symbol = sig.symbol.toUpperCase();
+  if (!BPX) await loadBP();
+  const { limit, amount, qty } = sizeOrder(sig);
+  // الهدف والوقف من المنصة بس (شريط الهدف/الوقف) — محسوبين من سعر الدخول (سعر الأمر)، ومتجاهلين أرقام المؤشر
+  const tp = round(limit * (1 + (C.tpPct || 5) / 100));
+  // الوقف: لو رسالة المؤشر فيها وقف (سعر أقل من سعر الدخول) نستخدمه كما هو، وإلا نسبة الوقف من الإعدادات
+  const slInd = indStop(sig, limit);
+  const sl = slInd != null ? slInd : round(limit * (1 - (C.slPct || 3) / 100));
   if (qty < 1) throw new Error(`المبلغ ${amount.toFixed(2)}$ أقل من سعر سهم واحد`);
 
-  // ⚡ المسار السريع: لو التذكرة مفتوحة والسوق صح → على طول للتنفيذ (من غير تحميل صفحات)
+  // ⚡ المسار السريع: لو التذكرة مفتوحة والسوق صح → على طول للتنفيذ
   const want = C.market === 'SA' ? 'SA' : 'US';
   const ready = loggedIn && onMarket(want) && (!C.fundAccount || lastFund === String(C.fundAccount)) && !(await isDemo()) && (await ticketPanel());
   if (!ready) {
@@ -549,65 +952,231 @@ async function placeBuy(sig) {
     if (!(await ensureUSMarket())) throw new Error('صفحة سهم مش على السوق المختار (' + (C.market || 'US') + ')');
   }
 
-  // 1-5) التذكرة جاهزة ومفتوحة (المحفظة + محدد + شراء) → الرمز والسعر والكمية بس
+  // التذكرة جاهزة من قبل (المحفظة + محدد + شراء) → الرمز والسعر والكمية بس
   const t0 = Date.now();
-  const panel = await prepareTicket();
-  await selectSymbol(panel, symbol);
+  await closeDialogs();
+  const panel = await freshTicketWithSymbol(symbol);
   await setSide(panel, 'شراء');
-  let mkt = useMarketOrder();
-  if (mkt && !(await pickIn(panel, 1, /السوق/))) { log('⚠️ نوع "السوق" مش متاح — هستخدم أمر محدد', 'warn'); mkt = false; }
-  if (!mkt) await pickIn(panel, 1, /المحدد/);
-  if (!mkt) await (await priceField(panel)).fill(String(limit));
+  const sess = await setTradingSession(panel);
+  await (await priceField(panel)).fill(String(limit));
   await (await qtyField(panel)).fill(String(qty));
-  log(`⚡ التذكرة اتملت في ${((Date.now() - t0) / 1000).toFixed(1)} ث`);
-  const selCount = await panel.locator('.n-select:visible').count();
-  // 6) الجلسة: نسجل الاختيارات المتاحة (لضبطها بعد أول تجربة)
-  const sessionOpts = [];
-  if (C.session && selCount > 2) await pickIn(panel, 2, new RegExp(C.session)).catch(() => {});
+  const fillSec = ((Date.now() - t0) / 1000).toFixed(1);
+  const info = { symbol, limit, qty, tp, sl, slInd: slInd != null, mkt: false, session: sess, sessionOpts: [sess], newFields: [], fillSec };
 
-  // 7) الأمر المرفق: جني الربح / وقف الخسارة
-  const before = await panel.locator('input:visible').count();
-  let bracketOk = false;
-  if (C.autoBracket && selCount > 3) bracketOk = await pickIn(panel, 3, /جني الربح/).catch(() => false);
-  if (C.autoBracket && !bracketOk) log('⚠️ خانة الأمر المرفق (هدف/وقف) مش موجودة في التذكرة — الشراء من غير هدف/وقف تلقائي', 'warn');
-  await sleep(600);
-  const inputs = panel.locator('input:visible');
-  const after = await inputs.count();
-  const newPh = [];
-  for (let i = before; i < after; i++) newPh.push(await inputs.nth(i).getAttribute('placeholder'));
-  // أول خانة جديدة = سعر جني الربح، التانية = سعر وقف الخسارة (نتأكد منها في وضع DRY_RUN)
-  if (bracketOk && after - before >= 2) {
-    await inputs.nth(before).fill(String(tp));
-    await inputs.nth(before + 1).fill(String(sl));
-  }
-
-  const shot = null;
-  const info = { symbol, limit, qty, tp, sl, mkt, sessionOpts, newFields: newPh, shot };
-  if (C.dry) await pushShot(`تجربة: شراء ${qty} ${symbol} @ ${limit} | هدف ${tp} | وقف ${sl}`);
-
+  // فحص المحفظة حتى في التجربة — عشان التجربة تثبت إن الحقيقي هيروح على المحفظة الصح
+  info.fund = await assertRealFund(panel);
   if (C.dry) {
-    // وضع التجربة: من غير إرسال — التذكرة تفضل مفتوحة للإشارة الجاية
+    log(`🧪 تجربة: التذكرة اتملت في ${fillSec} ث (${sess}) — المحفظة: ${info.fund}`);
+    pushShot(`تجربة: شراء ${qty} ${symbol} @ ${limit} | هدف ${tp} | وقف ${sl} | ${sess}`).catch(() => {});
     return { status: 'dry-run', ...info };
   }
 
-  // 8) إرسال + تأكيد
+  // إرسال + تأكيد
   if (await isDemo()) throw new Error('الصفحة على التداول التجريبي — الأمر اتلغى');
-  await panel.getByText('إرسال الأمر').locator('visible=true').first().click();
-  log(`${mkt ? '⚡ أمر سوق' : '🎯 أمر محدد'} — اتضغط "إرسال الأمر" بعد ${((Date.now() - t0) / 1000).toFixed(1)} ث من وصول الإشارة للبوت`);
-  await sleep(600);
-  if (await page.locator('input[type=password]').count()) {
-    throw new Error('سهم طالبة كلمة مرور التداول (قفل التداول) — افتح القفل يدوي في نافذة البوت');
+  await assertRealFund(panel);
+  orderWatchUntil = Date.now() + 40000; lastOrderReply = '';
+  pinJustAccepted = false;
+  await submitOrder(panel, 'شراء');
+  await confirmOrder();
+  if (pinJustAccepted) {
+    // the password only unlocks trading - Sahm needs the order submitted again after unlocking
+    pinJustAccepted = false;
+    log('Trading unlocked - submitting the order again');
+    await sleep(600);
+    orderWatchUntil = Date.now() + 20000; lastOrderReply = '';
+    await submitOrder((await ticketPanel()) || panel, 'شراء');
+    await confirmOrder();
   }
-  const confirm = page.getByRole('button', { name: /تأكيد|موافق|إرسال/ }).last();
-  if (await confirm.count()) await confirm.click();
-  await sleep(800);
+  if (!(await verifySent(symbol))) log('No order request seen after submit - tracking as pending anyway (the fill check will confirm)', 'warn');
+  const rejected = orderRejection(lastOrderReply);
+  setTimeout(() => closeDialogs(), 1500);
+  if (rejected) {
+    log(`⛔ سهم ردّت برفض على أمر ${symbol}: ${rejected}`, 'warn');
+    pushShot(`رفض شراء ${qty} ${symbol}: ${rejected.slice(0, 60)}`).catch(() => {});
+    return { status: 'rejected', reason: rejected, ...info };
+  }
+  log(`🎯 أمر محدد ${qty} ${symbol} @ ${limit} (${sess}) — اتبعت بعد ${((Date.now() - t0) / 1000).toFixed(1)} ث`);
   pushShot(`بعد إرسال شراء ${qty} ${symbol}`).catch(() => {});
   return { status: 'sent', ...info };
 }
 
+// تأكيد الأمر: بنستنى زرار التأكيد لحد 1.5 ث بس (لو مفيش تأكيد نكمل على طول)
+// رمز التداول: سهم بتطلبه بعد "إرسال الأمر" — البوت بيدخله من الإعدادات (عمره ما بيتكتب في السجل)
+// Open the ticket and select the symbol; if the search box is stuck (leftover dialog / closed ticket) reload the page once and retry
+async function freshTicketWithSymbol(symbol) {
+  try {
+    const p = await realTicket();
+    await selectSymbol(p, symbol);
+    return p;
+  } catch (e) {
+    log('Ticket stuck (' + String(e.message).split('\n')[0].slice(0, 120) + ') - reloading page and retrying', 'warn');
+    await closeDialogs().catch(() => {});
+    await page.reload({ waitUntil: 'domcontentloaded' }).catch(() => {});
+    await page.waitForLoadState('networkidle', { timeout: 12000 }).catch(() => {});
+    await dismissPopups().catch(() => {});
+    await ensureUSMarket().catch(() => {});
+    const p = await realTicket();
+    await selectSymbol(p, symbol);
+    return p;
+  }
+}
+
+async function enterPinIfAsked() {
+  // Sahm trading-password dialog: 6 dashes, no buttons, auto-submits after the 6th digit
+  const PIN_RE = /كلمة مرور|كلمة المرور|رمز التداول|PIN|password/i;
+  const TICKET_RE = /أدخل الكمية|رمز أو اسم الشركة/;
+  const dlg = page.locator('.n-modal:visible, .n-dialog:visible, [role=dialog]:visible, .n-drawer:visible, .n-popover:visible, .n-popconfirm:visible')
+    .filter({ hasText: PIN_RE }).filter({ hasNotText: TICKET_RE }).last();
+  try { await dlg.waitFor({ state: 'visible', timeout: 2000 }); } catch (_) { return false; }
+  if (!C.tradePin) { await pushShot('PIN needed'); throw new Error('Sahm asks for the trading password - save it in Settings > Sahm connection > trading PIN'); }
+  const NOT_CANCEL = /إلغاء|Cancel|Close/i;
+  const HAS_TEXT = /[A-Za-z؀-ۿ]/;
+  const inputs = dlg.locator('input:not([type=hidden])');
+  const n = await inputs.count();
+  if (n >= 1) {
+    const inp = inputs.first();
+    const gone = async () => !(await dlg.isVisible().catch(() => false));
+    // 1) focus the input itself (no click: a forced click can move focus away) and type
+    await inp.evaluate((el) => { el.focus(); if (el.select) el.select(); }).catch(() => {});
+    await page.keyboard.type(String(C.tradePin), { delay: 90 });
+    log('PIN typed (' + n + ' inputs) via focus');
+    await sleep(900);
+    // 2) set the value the way a framework (Vue/Naive) listens: native setter + input/change events
+    if (!(await gone())) {
+      await inp.evaluate((el, pin) => {
+        const set = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+        set.call(el, ''); el.dispatchEvent(new Event('input', { bubbles: true }));
+        for (const ch of String(pin)) { set.call(el, el.value + ch); el.dispatchEvent(new InputEvent('input', { bubbles: true, data: ch, inputType: 'insertText' })); }
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+      }, String(C.tradePin)).catch(() => {});
+      log('PIN set via input events');
+      await sleep(900);
+    }
+    // 3) click the visible dashes row and type
+    if (!(await gone())) {
+      const box = await dlg.boundingBox().catch(() => null);
+      if (box) await page.mouse.click(box.x + box.width / 2, box.y + box.height * 0.6);
+      await page.keyboard.type(String(C.tradePin), { delay: 90 });
+      log('PIN typed after clicking the dashes');
+    }
+    const info = (await gone()) ? null : await inp.evaluate((el) => ({ type: el.type, ml: el.maxLength, len: (el.value || '').length, ro: el.readOnly, op: getComputedStyle(el).opacity }), null, { timeout: 800 }).catch(() => null);
+    if (info) log('PIN input: type=' + info.type + ' maxlength=' + info.ml + ' valueLen=' + info.len + ' readonly=' + info.ro + ' opacity=' + info.op);
+  } else {
+    let done = false;
+    for (const f of page.frames()) {
+      if (f === page.mainFrame()) continue;
+      const inDlg = await f.frameElement().then((fe) => fe.evaluate((el) => !!el.closest('.n-modal,.n-dialog,[role=dialog],.n-drawer,.n-popover,.n-popconfirm') && el.getClientRects().length > 0)).catch(() => false);
+      if (!inDlg) continue;
+      const fin = f.locator('input:not([type=hidden])');
+      const fn = await fin.count().catch(() => 0);
+      log('PIN frame ' + f.url().split('?')[0] + ' inputs=' + fn);
+      if (!fn) continue;
+      await fin.first().evaluate((el) => el.focus()).catch(() => {});
+      await fin.first().click({ force: true, timeout: 1500 }).catch(() => {});
+      await page.keyboard.type(String(C.tradePin), { delay: 80 });
+      const fok = f.locator('button:visible').filter({ hasText: HAS_TEXT }).filter({ hasNotText: NOT_CANCEL }).last();
+      if (await fok.count().catch(() => 0)) await tryClick(fok);
+      log('PIN typed inside frame (' + fn + ' inputs)');
+      done = true; break;
+    }
+    if (!done) {
+      const box = await dlg.boundingBox().catch(() => null);
+      if (box) await page.mouse.click(box.x + box.width / 2, box.y + box.height * 0.55);
+      await page.keyboard.type(String(C.tradePin), { delay: 80 });
+      log('PIN typed by keyboard (no input found)');
+    }
+  }
+  if (await dlg.isVisible().catch(() => false)) {
+    const ok = dlg.locator('button:visible').filter({ hasText: HAS_TEXT }).filter({ hasNotText: NOT_CANCEL }).last();
+    if (await ok.count().catch(() => 0)) await tryClick(ok);
+    await sleep(800);
+  }
+  orderWatchUntil = Date.now() + 15000; // the real order request is sent after the password is accepted
+  const still = await dlg.isVisible().catch(() => false);
+  log(still ? 'PIN dialog still open after typing' : 'PIN accepted (dialog closed)', still ? 'warn' : 'info');
+  if (!still) pinJustAccepted = true;
+  await pushShot('after PIN').catch(() => {});
+  return true;
+}
+
+async function confirmOrder() {
+  await sleep(450);
+  await enterPinIfAsked();
+  // نسجل أي نافذة ظهرت بعد "إرسال الأمر" (نصها وزراريرها) ونضغط زرار التأكيد جواها
+  const info = await page.evaluate(() => {
+    const vis = (e) => e && e.getClientRects().length;
+    const out = [];
+    const dl = [...document.querySelectorAll('.n-modal, .n-dialog, [role=dialog], .n-popconfirm, .n-popover')].filter(vis);
+    for (const d of dl) {
+      if (d.querySelector('input') && /إرسال الأمر/.test(d.innerText) && /الكمية/.test(d.innerText)) continue; // التذكرة نفسها
+      const btns = [...d.querySelectorAll('button')].filter(vis);
+      const re = /^\s*(تأكيد|موافق|إرسال|تأكيد الأمر|تأكيد الطلب|تأكيد الشراء|تأكيد البيع|متابعة|نعم|Confirm|Submit|OK|Yes)\s*$/i;
+      const hit = btns.find((b) => re.test(b.innerText));
+      out.push({ text: d.innerText.replace(/\s+/g, ' ').slice(0, 160), btns: btns.map((b) => b.innerText.trim()), clicked: hit ? hit.innerText.trim() : null });
+      if (hit) hit.click();
+    }
+    return out;
+  }).catch(() => []);
+  if (info.length) log('🪟 بعد الإرسال: ' + info.map((x) => `"${x.text}" [${x.btns.join(' | ')}]${x.clicked ? ' ← ضغطت ' + x.clicked : ''}`).join(' ¦ ').slice(0, 500));
+  await sleep(600);
+  if (await page.locator('input[type=password]:visible').count()) { await pushShot('رمز التداول مرفوض'); throw new Error('سهم لسه طالبة رمز التداول — اتأكد إن الرمز المحفوظ في الإعدادات صح'); }
+}
+
+// ---------- الجلسة: عادية / ما قبل الافتتاح / بعد الإغلاق ----------
+// البوت بيعرف الجلسة من ساعة نيويورك. أول مرة بيدوّر في التذكرة على اختيار "تداول ممتد" (مربع اختيار أو قايمة)
+// ويحفظ مكانه — بعد كده بيختاره على طول من غير تدوير
+const EXT_RE = /ممتد|خارج (أوقات|ساعات)|قبل (الافتتاح|السوق|التداول)|بعد (الإغلاق|السوق|التداول)|Extended|Pre[- ]?market|After[- ]?hours|Outside/i;
+const PRE_RE = /قبل (الافتتاح|السوق|التداول)|Pre[- ]?market/i;
+const POST_RE = /بعد (الإغلاق|السوق|التداول)|After[- ]?hours/i;
+const REG_RE = /عادي|العادية|الرسمية|نظامي|Regular|Normal|Core/i;
+let extCtl = null; // null = لسه ما دوّرناش | {kind:'none'} | {kind:'check'} | {kind:'select', idx}
+function usSession() {
+  const ny = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/New_York' }));
+  const m = ny.getHours() * 60 + ny.getMinutes();
+  if (m >= 4 * 60 && m < 9 * 60 + 30) return 'pre';
+  if (m >= 9 * 60 + 30 && m < 16 * 60) return 'regular';
+  if (m >= 16 * 60 && m < 20 * 60) return 'post';
+  return 'closed';
+}
+async function findExtControl(panel) {
+  const cb = panel.locator('.n-checkbox:visible, .n-switch:visible, label:visible').filter({ hasText: EXT_RE }).first();
+  if (await cb.count()) return { kind: 'check' };
+  const n = await panel.locator('.n-select:visible').count();
+  for (let i = 2; i < n; i++) {
+    const sel = panel.locator('.n-select:visible').nth(i);
+    if (EXT_RE.test(await sel.innerText().catch(() => '')) || REG_RE.test(await sel.innerText().catch(() => ''))) return { kind: 'select', idx: i };
+    await sel.click().catch(() => {}); await sleep(300);
+    const texts = await page.evaluate(() => [...document.querySelectorAll('.n-base-select-option')].filter((e) => e.getClientRects().length).map((e) => e.innerText.trim())).catch(() => []);
+    await page.keyboard.press('Escape').catch(() => {});
+    if (texts.some((t) => EXT_RE.test(t))) { log(`🕓 لقيت اختيار الجلسة في القايمة ${i + 1}: ${texts.join(' ¦ ')}`); return { kind: 'select', idx: i, opts: texts }; }
+  }
+  return { kind: 'none' };
+}
+async function setTradingSession(panel) {
+  if (C.market === 'SA') return 'السوق السعودي';
+  const s = usSession();
+  const label = { pre: 'ما قبل الافتتاح', regular: 'الجلسة الرسمية', post: 'بعد الإغلاق', closed: 'السوق مقفول' }[s];
+  if (!extCtl) {
+    extCtl = await findExtControl(panel);
+    if (extCtl.kind === 'none') log('🕓 التذكرة مفيهاش اختيار تداول ممتد — سهم بيحدد الجلسة لوحده');
+    else if (extCtl.kind === 'check') log('🕓 لقيت مربع "تداول ممتد" في التذكرة');
+  }
+  const extended = s === 'pre' || s === 'post';
+  if (extCtl.kind === 'check') {
+    const cb = panel.locator('.n-checkbox:visible, .n-switch:visible, label:visible').filter({ hasText: EXT_RE }).first();
+    const on = await cb.evaluate((el) => /checked|active/.test(el.className) || !!el.querySelector('input:checked, [class*=checked], [class*=active]')).catch(() => false);
+    if (on !== extended) await tryClick(cb);
+  } else if (extCtl.kind === 'select') {
+    const re = s === 'pre' ? (extCtl.opts && extCtl.opts.some((t) => PRE_RE.test(t)) ? PRE_RE : EXT_RE)
+      : s === 'post' ? (extCtl.opts && extCtl.opts.some((t) => POST_RE.test(t)) ? POST_RE : EXT_RE) : REG_RE;
+    await pickIn(panel, extCtl.idx, re);
+  }
+  return label + (extCtl.kind === 'none' ? '' : extended ? ' ✓ممتد' : '');
+}
+
 // ---------- بيع من المنصة (زرار "بيع" في محفظتي) ----------
 // confirm=false: يملا التذكرة ويصوّرها من غير إرسال (معاينة) — confirm=true: يبعت الأمر فعلاً
-const setOrder = (orderState, orderMsg) => Settings.updateOne({ key: 'sahm' }, { $set: { orderState, orderMsg, orderAt: new Date() }, $unset: { command: '' } }).catch(() => {});
+const setOrder = (orderState, orderMsg) => (orderMsg = formal(orderMsg), Settings.updateOne({ key: 'sahm' }, { $set: { orderState, orderMsg, orderAt: new Date() }, $unset: { command: '' } }).catch(() => {}));
 async function sellOrder({ symbol, qty, price, confirm }) {
   symbol = String(symbol || '').toUpperCase(); qty = Math.floor(Number(qty)); price = Number(price);
   if (!symbol || !(qty > 0) || !(price > 0)) return setOrder('error', 'بيانات البيع ناقصة');
@@ -645,17 +1214,24 @@ async function sellOrder({ symbol, qty, price, confirm }) {
       return setOrder('preview', `📸 المعاينة جاهزة: بيع ${qty} ${symbol} بسعر ${price} — شوف الصورة، ولو كله صح اضغط "تأكيد البيع"`);
     }
     if (!sideOk) throw new Error('مش متأكد إن التذكرة على "بيع" — اتلغى');
-    // 4) إرسال + تأكيد
-    await sp.getByText('إرسال الأمر').locator('visible=true').first().click();
-    await sleep(1500);
-    if (await page.locator('input[type=password]').locator('visible=true').count()) throw new Error('سهم طالبة كلمة مرور التداول — افتح قفل التداول');
-    const ok = page.getByRole('button', { name: /^\s*(تأكيد|موافق|إرسال|تأكيد الأمر)\s*$/ }).locator('visible=true').last();
-    if (await ok.count()) { await ok.click(); await sleep(2500); }
+    // 4) إرسال + تأكيد (نفس مسار البيع التلقائي: زرار الإرسال الحقيقي + كلمة مرور التداول + فحص رد سهم)
+    orderWatchUntil = Date.now() + 40000; lastOrderReply = ''; pinJustAccepted = false;
+    await submitOrder(sp, 'بيع');
+    await confirmOrder();
+    if (pinJustAccepted) {
+      pinJustAccepted = false;
+      await sleep(600);
+      orderWatchUntil = Date.now() + 20000; lastOrderReply = '';
+      await submitOrder((await ticketPanel()) || sp, 'بيع');
+      await confirmOrder();
+    }
+    if (!(await verifySent(symbol))) throw new Error('ضغطت إرسال البيع بس مفيش طلب وصل لسهم');
+    const rej = orderRejection(lastOrderReply);
+    if (rej) throw new Error('سهم رفضت الأمر: ' + rej);
     await pushShot(`بعد إرسال بيع ${qty} ${symbol}`);
-    const after = (await page.locator('body').innerText().catch(() => '')).replace(/\s+/g, ' ');
-    const err = (after.match(/(فشل|مرفوض|رفض|غير كافي|خطأ)[^.،]{0,60}/) || [])[0];
-    tg(`🔴 <b>بيع من المنصة</b>\n${symbol} | كمية ${qty} | محدد ${price}` + (err ? `\n⚠️ ${err}` : ''));
-    return setOrder(err ? 'error' : 'sent', err ? 'سهم ردّت: ' + err : `✅ اتبعت أمر بيع ${qty} ${symbol} بسعر ${price} — راجع "أوامر اليوم"`);
+    tg(`🔴 <b>أمر بيع محدد من المنصة</b>\n${symbol} | كمية ${qty} | محدد ${price}\n(بيفضل معلق في سهم لحد ما السعر يوصله)`);
+    setTimeout(() => { refreshPortfolio().catch(() => {}); }, 4000); // يحدّث أوامر اليوم عشان تظهر على الشارت
+    return setOrder('sent', `✅ اتبعت أمر بيع ${qty} ${symbol} بسعر ${price} — معلق في سهم ويظهر على الشارت`);
   } catch (e) {
     await pushShot('خطأ في البيع');
     await page.keyboard.press('Escape').catch(() => {});
@@ -695,7 +1271,7 @@ async function storeOrders(list, mk) {
 
 // ===== تسجيل الدخول من المنصة (رقم الجوال + رمز التحقق) =====
 const setLogin = (loginState, loginMsg) =>
-  Settings.updateOne({ key: 'sahm' }, { $set: { loginState, loginMsg }, $unset: { command: '' } }).catch(() => {});
+  Settings.updateOne({ key: 'sahm' }, { $set: { loginState, loginMsg: formal(loginMsg) }, $unset: { command: '' } }).catch(() => {});
 
 // نافذة الدخول في سهم بتفتح جوه iframe — فبندوّر في كل الإطارات
 async function inFrames(make, timeout = 15000) {
@@ -965,6 +1541,7 @@ async function checkCommands() {
       await page.goto(URL_PORTFOLIO, { waitUntil: 'domcontentloaded' }).catch(() => {});
       await setLogin(loggedIn ? 'success' : 'idle', 'اتسحب سجل الأوامر من سهم');
     }
+    else if (cmd.type === 'refreshpf') { await refreshPortfolio(); log('🔄 المحفظة اتحدثت من سهم'); }
     else if (cmd.type === 'shot') { await pushShot('طلب من المنصة'); await setLogin(loggedIn ? 'success' : 'idle', 'اتصوّرت صفحة سهم'); }
   } catch (e) {
     log('تسجيل الدخول: ' + e.message, 'error');
@@ -1033,20 +1610,31 @@ async function handle(sig, Signals) {
   if (C.dailyLossLimit > 0 && pnl <= -C.dailyLossLimit) return tg(`⛔ حد الخسارة اليومي (${pnl.toFixed(2)}$) — تخطي ${tag}`, 'warn');
 
   const st = loadState();
+  if (C.newsFilter !== false) {
+    const bad = await badNews(String(sig.symbol).toUpperCase());
+    if (bad) { tg(`📰 تخطي ${tag}: خبر سيئ النهارده — ${bad.slice(0, 120)}`); return skip(`📰 تخطي ${tag}: خبر طرح/تخفيف — ${bad.slice(0, 120)}`); }
+  }
   if (st.trades >= C.maxPerDay) { tg(`⛔ حد الصفقات اليومي (${C.maxPerDay}) — تخطي ${tag}`); return skip(`⛔ حد الصفقات اليومي (${C.maxPerDay})`); }
-  if (st.symbols.includes(sig.symbol)) return skip(`↷ تخطي ${tag}: اتشرى النهارده`);
+  // نفس السهم مسموح أكتر من مرة — حتى لو فيه صفقة مفتوحة عليه
+
+  // 💰 فحص الرصيد (من الذاكرة — مش بيأخر التنفيذ)
+  await loadBP();
+  const noFunds = fundsProblem(sig);
+  if (noFunds) { tg(`💰 <b>رصيد غير كافي — تخطي ${tag}</b>\n${noFunds}`, 'warn'); return skip(`💰 رصيد غير كافي — تخطي ${tag}: ${noFunds}`, 'warn'); }
 
   try {
     const r = await placeBuy(sig);
-    if (r.status === 'sent') { st.trades++; st.symbols.push(sig.symbol); saveState(st); }
-    if (r.status === 'sent') await mongoose.connection.collection('botpositions').insertOne({
-      symbol: r.symbol, qty: r.qty, entry: Number(sig.price), tp: r.tp, sl: r.sl, signalId: sig._id,
-      market: C.market === 'SA' ? 'SA' : 'US', status: 'open', openedAt: new Date() });
+    if (r.status === 'sent') { try { const A = bpNow(); if (A) { const src = (BPX && BPX.at === A.at) ? BPX : C.account; src.buyingPower = Math.max(0, Number(src.buyingPower) - r.qty * r.limit); } } catch (_) {} st.trades++; st.symbols.push(sig.symbol); saveState(st); }
+    // حتى لو سهم ردّت برفض بنسجّل المركز "rejected" — لو اتضح إنه اتنفذ، فحص التنفيذ هيفتحه ويراقبه عادي
+    if (r.status === 'sent' || r.status === 'rejected') await mongoose.connection.collection('botpositions').insertOne({
+      symbol: r.symbol, qty: r.qty, entry: r.limit, tp: r.tp, sl: r.sl, slInd: !!r.slInd, signalId: sig._id,
+      market: C.market === 'SA' ? 'SA' : 'US', status: r.status === 'sent' ? 'pending' : 'rejected', openedAt: new Date(), orderPrice: r.limit });
     await Signals.updateOne({ _id: sig._id }, { $set: { tradeResult: { broker: 'sahm', ...r, at: new Date() } } });
+    if (r.status === 'rejected') return tg(`⛔ <b>سهم رفضت أمر الشراء: ${r.symbol}</b>\n${r.reason}\nكمية ${r.qty} | محدد $${r.limit}`, 'warn');
     tg(
-      (r.status === 'sent' ? '✅ <b>اتنفذ على سهم</b>' : '🧪 <b>تجربة (من غير إرسال)</b>') +
+      (r.status === 'sent' ? '📨 <b>أمر شراء اتبعت لسهم</b> (مستني التنفيذ)' : '🧪 <b>تجربة (من غير إرسال)</b>') +
       `\n${r.symbol} | كمية ${r.qty} | ${r.mkt ? 'أمر سوق' : 'محدد $' + r.limit}\n🎯 $${r.tp} | 🛑 $${r.sl}` +
-      (r.status === 'dry-run' ? `\nالجلسات: ${r.sessionOpts.join(' / ')}\nخانات الهدف/الوقف: ${r.newFields.join(' / ')}` : '')
+      `\n💼 ${r.fund || '—'}\n🕓 ${r.session} | ⚡ ${r.fillSec} ث`
     );
 
   } catch (e) {
@@ -1073,7 +1661,17 @@ async function handle(sig, Signals) {
   Settings = mongoose.connection.collection('botsettings');
   Logs = mongoose.connection.collection('botlogs');
   await Settings.updateOne({ key: 'sahm' }, { $setOnInsert: { key: 'sahm', ...DEFAULTS } }, { upsert: true });
+  // تنضيف: بيانات محفظة قديمة من محفظة غير الحقيقية (زي التجريبي) بتتمسح — عشان ما تتحسبش صفقات
+  try {
+    const st0 = await Settings.findOne({ key: 'sahm' });
+    const pf0 = await mongoose.connection.collection('sahmportfolio').findOne({ key: 'sahm' });
+    const want0 = st0 && st0.fundAccount ? String(st0.fundAccount) : '';
+    const uns = {};
+    for (const mk of ['US', 'SA']) if (want0 && pf0 && pf0[mk] && (!pf0[mk].fund || String(pf0[mk].fund) !== want0)) uns[mk] = '';
+    if (Object.keys(uns).length) { await mongoose.connection.collection('sahmportfolio').updateOne({ key: 'sahm' }, { $unset: uns }); log('🧹 اتمسحت بيانات محفظة مش الحقيقية: ' + Object.keys(uns).join(', ')); }
+  } catch (_) {}
   await refreshSettings();
+  log('إصدار النظام: 2026-12-03-A — وقف المؤشر مفعّل + تحجيم الأمر حسب القوة الشرائية');
   console.log(`🚀 Sahm Bot | ${C.dry ? 'وضع التجربة' : 'تنفيذ حقيقي'} | ${C.amount}$ | سعر ${C.minPrice}-${C.maxPrice}`);
   // نبضة كل دقيقة: المنصة بتعرض "البوت متصل"
   working = false;
@@ -1111,6 +1709,18 @@ async function handle(sig, Signals) {
   await openBrowser();
   // أوامر المنصة (تسجيل الدخول/الرمز) — كل ثانيتين
   let cmdQueued = false;
+  // Fast lane: update / logout run within ~1s, without waiting behind queued page tasks
+  let fastCmdId = null;
+  setInterval(async () => {
+    try {
+      const s = await Settings.findOne({ key: 'sahm' }, { projection: { command: 1 } });
+      const cmd = s && s.command;
+      if (!cmd || cmd.id === lastCmd || cmd.id === fastCmdId) return;
+      if (cmd.at && Date.now() - new Date(cmd.at).getTime() > 2 * 60 * 1000) return;
+      if (cmd.type === 'update') { fastCmdId = lastCmd = cmd.id; await selfUpdate(); }
+      else if (cmd.type === 'logout') { fastCmdId = lastCmd = cmd.id; await logoutSahm(); }
+    } catch (e) { log('fast command: ' + e.message, 'warn'); }
+  }, 1000);
   setInterval(() => { if (cmdQueued) return; cmdQueued = true; enqueue(() => checkCommands().finally(() => { cmdQueued = false; }), 4 * 60 * 1000, 'أوامر المنصة').then(() => { cmdQueued = false; }); }, 2000);
 
   // ثواني بس: لو الجلسة المحفوظة اشتغلت، سهم بترد ببيانات الحساب على طول
@@ -1169,7 +1779,8 @@ async function handle(sig, Signals) {
     try {
       await ensureBrowser();
       // لو التذكرة مفتوحة ما نعملش ريفرش (التحديث الدوري كل دقيقة كفاية كنشاط للجلسة)
-      if (!(await ticketPanel().catch(() => null))) { await page.reload({ waitUntil: "domcontentloaded" }); await page.waitForLoadState("networkidle", { timeout: 15000 }).catch(() => {}); }
+      // ريفرش كل دورة عشان الرصيد والأسهم يتحدثوا في المنصة، وبعده نرجّع التذكرة جاهزة للإشارة الجاية
+      await refreshPortfolio();
       const ok = await ensureLoggedIn();
       if (ok && !loggedIn) { sessionStart = Date.now(); tg('✅ رجع تسجيل الدخول في سهم'); }
       if (ok) await ensureUSMarket().catch(() => {});
@@ -1192,5 +1803,5 @@ async function handle(sig, Signals) {
       }
       loggedIn = ok || (loggedIn && !really);
     } catch (e) { log('keep-alive: ' + e.message, 'warn'); }
-  }, 4 * 60 * 1000);
+  }, 90 * 1000);
 })();
