@@ -153,7 +153,10 @@ const BotSettingsSchema = new mongoose.Schema({
   tpPct:      { type: Number,  default: 5 },
   slPct:      { type: Number,  default: 3 },
   tpSource:   { type: String,  default: 'signal' },  // signal = الهدف والوقف من المؤشر / settings = النسب اللي هنا
-  tpTolPct:   { type: Number,  default: 1.5 },       // سماحية الهدف: يبيع لو السعر وصل قبل الهدف بالنسبة دي
+  tpTolPct:   { type: Number,  default: 1.5 },
+  tp1On:      { type: Boolean, default: true },   // هدف أول: بيع نصف الكمية عند نسبة من المسافة للهدف
+  tp1Pct:     { type: Number,  default: 50 },     // نقطة الهدف الأول كنسبة من المسافة (50 = نص الطريق)
+  tp1BE:      { type: Boolean, default: true },   // بعد الهدف الأول: الوقف على سعر الدخول       // سماحية الهدف: يبيع لو السعر وصل قبل الهدف بالنسبة دي
   trailOn:    { type: Boolean, default: false },   // هدف متحرك (Trailing)
   newsFilter: { type: Boolean, default: true },    // skip signals with dilution/distress news
   trailStart: { type: Number,  default: 5 },       // يبدأ لما الربح يوصل %
@@ -1090,6 +1093,9 @@ app.post('/api/bot/settings', auth, adminOnly, async (req, res) => {
       slPct:     num(b.slPct, 0.1, 100),
       tpSource:  ['signal','settings'].includes(b.tpSource) ? b.tpSource : undefined,
       tpTolPct:  num(b.tpTolPct, 0, 20),
+      tp1On:     bool(b.tp1On),
+      tp1Pct:    num(b.tp1Pct, 10, 90),
+      tp1BE:     bool(b.tp1BE),
       trailOn:   bool(b.trailOn),
       newsFilter: bool(b.newsFilter),
       trailStart: num(b.trailStart, 0, 100),
@@ -1409,7 +1415,9 @@ app.post('/api/bot/positions/:id/levels', auth, adminOnly, async (req, res) => {
   try {
     const tp = req.body && req.body.tp != null ? Number(req.body.tp) : null;
     const sl = req.body && req.body.sl != null ? Number(req.body.sl) : null;
+    const tp1 = req.body && req.body.tp1 != null ? Number(req.body.tp1) : null;
     const set = {};
+    if (tp1 != null) { if (!(tp1 > 0)) return res.status(400).json({ error: 'tp1' }); set.tp1 = tp1; set.tp1Manual = true; }
     if (tp != null) { if (!(tp > 0)) return res.status(400).json({ error: 'tp' }); set.tp = tp; }
     if (sl != null) { if (!(sl > 0)) return res.status(400).json({ error: 'sl' }); set.sl = sl; }
     if (!Object.keys(set).length) return res.status(400).json({ error: 'nothing' });
@@ -1419,7 +1427,7 @@ app.post('/api/bot/positions/:id/levels', auth, adminOnly, async (req, res) => {
       { _id: new mongoose.Types.ObjectId(req.params.id), status: { $in: ['open', 'pending'] } }, { $set: set }, { returnDocument: 'after' });
     const doc = r && (r.value !== undefined ? r.value : r);
     if (!doc) return res.status(404).json({ error: 'not open' });
-    res.json({ ok: true, tp: doc.tp, sl: doc.sl });
+    res.json({ ok: true, tp: doc.tp, tp1: doc.tp1, sl: doc.sl });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
