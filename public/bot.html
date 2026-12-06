@@ -658,7 +658,7 @@ async function retryBuy(id){
   if(v===null) return; const price=Number(v); if(!(price>0)) return toast('⚠️ سعر غير صحيح');
   if(!S.dryRun && !confirm(`البوت على التنفيذ الحقيقي — هيشتري ${s.symbol} بأمر محدد عند ${price}. متأكد؟`)) return;
   // نفس هدف ووقف المؤشر بتوع الإشارة الأصلية (مش النسب الافتراضية)
-  const lv = s.levelsFromAlert && s.tp>price && s.sl>0 && s.sl<price ? {tp:s.tp, sl:s.sl, levelsFromAlert:true} : {};
+  const lv = s.levelsFromAlert && s.tp>price && s.sl>0 && s.sl<price ? {tp:s.tp, sl:s.sl, levelsFromAlert:true, ...(Array.isArray(s.tps)&&s.tps.length&&s.tps[0]>price?{tps:s.tps}:{})} : {};
   const r=await fetch('/api/admin/signals',{method:'POST',headers:H,body:JSON.stringify({symbol:s.symbol,action:'BUY',price,strategy:String(s.strategy||'Manual').replace(/( 🔁)+$/,'')+' 🔁',...lv})});
   toast(r.ok?'🔁 الطلب اتبعت للبوت تاني — تابع السجل':'❌ فشل الإرسال'); setTimeout(loadTrades,3000);
 }
