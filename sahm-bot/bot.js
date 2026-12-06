@@ -542,9 +542,10 @@ async function checkPending(col) {
       const tp = sig ? p.tp : round(entry * (1 + (C.tpPct || 5) / 100)), sl = sig ? p.sl : round(entry * (1 - (C.slPct || 3) / 100));
       const pc = (x) => ((x / entry - 1) * 100).toFixed(1);
       // الهدف الأول يتعاد حسابه من سعر التنفيذ الحقيقي (إلا لو انت ضابطه بإيدك من الشارت)
-      const tp1 = p.tp1Manual ? (p.tp1 > entry && p.tp1 < tp && q >= 2 ? p.tp1 : null) : tp1Price(entry, tp, q);
-      await col.updateOne({ _id: p._id }, { $set: { status: 'open', qty: q, entry, tp, tp1, tp1Done: false, sl, filledAt: new Date() } });
-      tgButtons(`✅ <b>اتنفذ فعلاً: ${p.symbol}</b> — ${q} سهم @ ${entry}\n${tp1 ? '🎯1 ' + tp1 + ' (+' + pc(tp1) + '%) بيع النص → 🎯2 ' + tp + ' (+' + pc(tp) + '%)' : '🎯 ' + tp + ' (+' + pc(tp) + '%)'} | 🛑 ${sl} (${pc(sl)}%)${sig ? ' — من المؤشر' : ''}`, posButtons(p._id));
+      const tps = sig && p.tpSrc === 'signal' ? okTps(p.tps, entry) : null;
+      const tp1 = tps ? null : p.tp1Manual ? (p.tp1 > entry && p.tp1 < tp && q >= 2 ? p.tp1 : null) : tp1Price(entry, tp, q);
+      await col.updateOne({ _id: p._id }, { $set: { status: 'open', qty: q, entry, tp, tp1, tp1Done: false, tps, tpsDone: 0, qty0: q, sl, filledAt: new Date() } });
+      tgButtons(`✅ <b>اتنفذ فعلاً: ${p.symbol}</b> — ${q} سهم @ ${entry}\n${tps ? tpsTxt(tps, entry) + ' — بيع ' + Math.round(100 / tps.length) + '% عند كل هدف' : tp1 ? '🎯1 ' + tp1 + ' (+' + pc(tp1) + '%) بيع النص → 🎯2 ' + tp + ' (+' + pc(tp) + '%)' : '🎯 ' + tp + ' (+' + pc(tp) + '%)'} | 🛑 ${sl} (${pc(sl)}%)${sig ? ' — من المؤشر' : ''}`, posButtons(p._id));
     } else if (p.status === 'pending' && age > 15) {
       // مش تحذير: أمر الليمت لسه قاعد في سهم مستني السعر — البوت متابعه لحد 6 ساعات
       await col.updateOne({ _id: p._id }, { $set: { status: 'unfilled' } });
@@ -604,6 +605,10 @@ async function mergeSameSymbol(col) {
     set.tp1 = (any1) ? null : (base.tp1Manual && base.tp1 > entry && base.tp1 < tp ? base.tp1 : tp1Price(entry, tp, qty));
     if (all1) set.tp1Done = true;
     if (halfSold) { set.halfSold = halfSold; set.halfPnl = halfPnl; }
+    // أهداف متعددة: تفضل لو مستويات المؤشر محفوظة — والتقسيم يتحسب على الكمية الجديدة
+    const mt = keep ? okTps(base.tps, entry) : null;
+    if (mt) { set.tps = mt; set.tp = mt[mt.length - 1]; set.tp1 = null; set.tpsDone = Math.min(...g.map((o) => Number(o.tpsDone) || 0)); set.qty0 = qty; }
+    else set.tps = null;
     await col.updateOne({ _id: base._id }, { $set: set });
     await col.updateMany({ _id: { $in: rest.map((o) => o._id) } }, { $set: { status: 'merged', mergedInto: base._id, closedAt: new Date() } });
     tgButtons(`🔗 <b>دمج صفقات ${base.symbol}</b> (${g.length} صفقات)\nالكمية ${qty} | متوسط الدخول ${entry}\n🎯 ${tp} | 🛑 ${sl} — البيع هيكون للكمية كلها`, posButtons(base._id));
@@ -643,7 +648,15 @@ async function monitorPositions() {
     else if (p.action === 'half') reason = '✂️ بيع النص من المنصة';
     // 🎯 الهدف الأول: بيع نصف الكمية (والنصف التاني يكمل للهدف النهائي)
     let tp1Hit = false;
-    if (!reason && C.tp1On !== false && Number(p.tp1) > 0 && !p.tp1Done && px != null && px >= Number(p.tp1) && Number(p.qty) >= 2) { reason = '🎯 الهدف الأول — بيع نصف الكمية'; tp1Hit = true; }
+    // 🎯 أهداف متعددة: كل هدف (ما عدا الأخير) يبيع جزء متساوي — لو السعر عدّى كذا هدف مرة واحدة يبيع نصيبهم مع بعض
+    let partN = 0;
+    const T = Array.isArray(p.tps) && p.tps.length >= 2 ? p.tps : null;
+    if (!reason && T && px != null) {
+      const done = Number(p.tpsDone) || 0, tol = 1 - (Number(C.tpTolPct) || 0) / 100;
+      for (let i = done; i < T.length - 1; i++) if (px >= T[i] * tol) partN++; else break;
+      if (partN) reason = `🎯 الهدف ${done + partN} من ${T.length} — بيع ${Math.round(partN * 100 / T.length)}%`;
+    }
+    if (!reason && !T && C.tp1On !== false && Number(p.tp1) > 0 && !p.tp1Done && px != null && px >= Number(p.tp1) && Number(p.qty) >= 2) { reason = '🎯 الهدف الأول — بيع نصف الكمية'; tp1Hit = true; }
     // أعلى سعر وصله السهم من وقت الدخول (للهدف المتحرك)
     const peak = Math.max(Number(p.peak) || 0, px || 0, Number(p.entry) || 0);
     if (px != null && peak > (Number(p.peak) || 0)) await col.updateOne({ _id: p._id }, { $set: { peak } });
@@ -657,6 +670,7 @@ async function monitorPositions() {
       else if (px != null && p.sl && px <= p.sl) reason = '🛑 الوقف';
     } else if (px != null && p.tp && px >= p.tp * (1 - (Number(C.tpTolPct) || 0) / 100)) reason = px >= p.tp ? '🎯 الهدف' : `🎯 الهدف (سماحية ${C.tpTolPct}% — وصل ${px} والهدف ${p.tp})`;
     else if (px != null && p.sl && px <= p.sl) reason = '🛑 الوقف';
+    if (partN && !String(reason).startsWith('🎯 الهدف ' + ((Number(p.tpsDone) || 0) + partN) + ' من')) partN = 0;   // الهدف الأخير أو الوقف غلبوا = بيع الكل
     // البيع على الهدف أو الوقف بس — تنبيه "الهدف الأول" بتاع المؤشر مش بيبيع (عشان نوصل لـ 5%)
     // حماية من سعر غلط لحظي: قفزة أكتر من 10% عن آخر سعر مش بتنفّذ بيع إلا لو اتكررت في قراءة تانية
     let badTick = false;
@@ -679,6 +693,7 @@ async function monitorPositions() {
     tradeChain = tradeChain.then(async () => {
       working = true;
       try {
+        if (C.dry && partN) { tg(`🧪 تجربة: كان هيبيع جزء من ${p.symbol} (${reason}) عند ${px}`); await col.updateOne({ _id: p._id }, { $set: { status: 'open', tpsDone: (Number(p.tpsDone) || 0) + partN } }); return; }
         if (C.dry && half) { tg(`🧪 تجربة: كان هيبيع نص ${p.symbol} (${reason}) عند ${px}`); await col.updateOne({ _id: p._id }, { $set: { status: 'open', tp1Done: true } }); return; }
         if (C.dry) { tg(`🧪 تجربة: كان هيبيع ${p.qty} ${p.symbol} (${reason}) عند ${px}`); await col.updateOne({ _id: p._id }, { $set: { status: 'closed', exitPrice: px, closedAt: new Date(), dry: true } }); return; }
         // أمان: قبل البيع نتأكد إن السهم موجود فعلاً في المحفظة الحقيقية (بيانات محفظة تانية بتتجاهل)
@@ -696,6 +711,23 @@ async function monitorPositions() {
           return;
         }
         if (have < p.qty) p.qty = have;
+        if (partN) {
+          const done = Number(p.tpsDone) || 0, n = p.tps.length;
+          let sq = Math.max(1, Math.floor((Number(p.qty0) || p.qty) * partN / n));
+          if (sq >= p.qty) sq = p.qty - 1;                       // الأخير بيتباع على الهدف النهائي
+          const upd = { status: 'open', tpsDone: done + partN, tries: 0 };
+          if (sq >= 1) {
+            await sellNow(p.symbol, sq, px);
+            const hp = (px - p.entry) * sq;
+            Object.assign(upd, { qty: p.qty - sq, halfSold: (Number(p.halfSold) || 0) + sq, halfPnl: (Number(p.halfPnl) || 0) + hp });
+          }
+          // بعد أول هدف: الوقف على سعر الدخول — الباقي ما يتحولش لخسارة
+          const beMove = done === 0 && C.tp1BE !== false && Number(p.entry) > 0 && !(Number(p.sl) >= Number(p.entry));
+          if (beMove) upd.sl = round(Number(p.entry));
+          await col.updateOne({ _id: p._id }, { $set: upd });
+          tgButtons(`✂️ <b>${reason} — ${p.symbol}</b>\n${sq >= 1 ? 'اتباع ' + sq + ' سهم @ ~' + px : 'الكمية صغيرة — ما اتباعش حاجة'} | فاضل ${upd.qty != null ? upd.qty : p.qty} سهم ماشيين للهدف ${done + partN + 1} (${p.tps[done + partN]})${beMove ? '\n🛡️ الوقف بقى على الدخول ' + upd.sl : ''}`, posButtons(p._id));
+          return;
+        }
         if (half && p.qty >= 2) {
           const sq = Math.floor(p.qty / 2), rest = p.qty - sq;
           await sellNow(p.symbol, sq, px);
@@ -1007,6 +1039,13 @@ function orderRejection(reply) {
 
 // الهدف الأول: نقطة على نسبة من المسافة بين الدخول والهدف النهائي (الافتراضي 50% = نص الطريق)
 // عنده بيتباع نصف الكمية والنصف التاني يكمل للهدف النهائي (هدف 2). مفيش هدف أول لو الكمية أقل من 2 أو الميزة مقفولة.
+function okTps(v, entry) {
+  if (!Array.isArray(v) || v.length < 2) return null;
+  const a = v.map((x) => round(Number(x)));
+  return a.every((x, i) => x > 0 && (i ? x > a[i - 1] : x > entry)) ? a : null;
+}
+const tpsTxt = (a, entry) => a.map((x, i) => `🎯${i + 1} ${x}` + (entry ? ` (+${((x / entry - 1) * 100).toFixed(1)}%)` : '')).join(' → ');
+
 function tp1Price(entry, tp, qty) {
   if (C.tp1On === false || !(Number(qty) >= 2) || !(Number(tp) > Number(entry))) return null;
   const f = Math.min(90, Math.max(10, Number(C.tp1Pct) || 50)) / 100;
@@ -1031,7 +1070,10 @@ async function placeBuy(sig) {
   let tp = round(limit * (1 + (C.tpPct || 5) / 100));
   let sl = round(limit * (1 - (C.slPct || 3) / 100));
   if (useSig) { tp = round(sTp); sl = round(sSl); }
-  const tp1 = tp1Price(limit, tp, qty);
+  // أهداف متعددة من المؤشر (مثلاً 5/10/15/20%) — بيبيع جزء متساوي عند كل هدف، والهدف الأخير = الباقي كله
+  const tps = useSig ? okTps(sig.tps, limit) : null;
+  if (tps) tp = tps[tps.length - 1];
+  const tp1 = tps ? null : tp1Price(limit, tp, qty);
   if (qty < 1) throw new Error(`المبلغ ${amount.toFixed(2)}$ أقل من سعر سهم واحد (${limit}$)` + (capped ? ` — القوة الشرائية المتسجلة ${C.account && C.account.buyingPower}$` : ''));
 
   // ⚡ المسار السريع: لو التذكرة مفتوحة والسوق صح → على طول للتنفيذ
@@ -1052,7 +1094,7 @@ async function placeBuy(sig) {
   await (await priceField(panel)).fill(String(limit));
   await (await qtyField(panel)).fill(String(qty));
   const fillSec = ((Date.now() - t0) / 1000).toFixed(1);
-  const info = { symbol, limit, qty, tp, tp1, sl, tpSrc: useSig ? 'signal' : 'settings', mkt: false, session: sess, sessionOpts: [sess], newFields: [], fillSec };
+  const info = { symbol, limit, qty, tp, tp1, tps, sl, tpSrc: useSig ? 'signal' : 'settings', mkt: false, session: sess, sessionOpts: [sess], newFields: [], fillSec };
 
   // فحص المحفظة حتى في التجربة — عشان التجربة تثبت إن الحقيقي هيروح على المحفظة الصح
   info.fund = await assertRealFund(panel);
@@ -1717,13 +1759,13 @@ async function handle(sig, Signals) {
     if (r.status === 'sent') { st.trades++; st.symbols.push(sig.symbol); saveState(st); }
     // حتى لو سهم ردّت برفض بنسجّل المركز "rejected" — لو اتضح إنه اتنفذ، فحص التنفيذ هيفتحه ويراقبه عادي
     if (r.status === 'sent' || r.status === 'rejected') await mongoose.connection.collection('botpositions').insertOne({
-      symbol: r.symbol, qty: r.qty, entry: r.limit, tp: r.tp, tp1: r.tp1 || null, sl: r.sl, tpSrc: r.tpSrc, signalId: sig._id,
+      symbol: r.symbol, qty: r.qty, entry: r.limit, tp: r.tp, tp1: r.tp1 || null, tps: r.tps || null, sl: r.sl, tpSrc: r.tpSrc, signalId: sig._id,
       market: C.market === 'SA' ? 'SA' : 'US', status: r.status === 'sent' ? 'pending' : 'rejected', openedAt: new Date(), orderPrice: r.limit });
     await Signals.updateOne({ _id: sig._id }, { $set: { tradeResult: { broker: 'sahm', ...r, at: new Date() } } });
     if (r.status === 'rejected') return tg(`⛔ <b>سهم رفضت أمر الشراء: ${r.symbol}</b>\n${r.reason}\nكمية ${r.qty} | محدد $${r.limit}`, 'warn');
     tg(
       (r.status === 'sent' ? '📨 <b>أمر شراء اتبعت لسهم</b> (مستني التنفيذ)' : '🧪 <b>تجربة (من غير إرسال)</b>') +
-      `\n${r.symbol} | كمية ${r.qty} | ${r.mkt ? 'أمر سوق' : 'محدد $' + r.limit}\n${r.tp1 ? '🎯1 $' + r.tp1 + ' (بيع النص) → 🎯2 $' + r.tp : '🎯 $' + r.tp} | 🛑 $${r.sl}` +
+      `\n${r.symbol} | كمية ${r.qty} | ${r.mkt ? 'أمر سوق' : 'محدد $' + r.limit}\n${r.tps ? tpsTxt(r.tps) + ' (بيع جزء عند كل هدف)' : r.tp1 ? '🎯1 $' + r.tp1 + ' (بيع النص) → 🎯2 $' + r.tp : '🎯 $' + r.tp} | 🛑 $${r.sl}` +
       `\n💼 ${r.fund || '—'}\n🕓 ${r.session} | ⚡ ${r.fillSec} ث`
     );
 
