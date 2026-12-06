@@ -96,6 +96,14 @@ mongoose.connect(MONGO_URI)
   .then(() => console.log('✅ MongoDB متصل'))
   .catch(e => console.error('❌ MongoDB:', e.message));
 
+// أهداف متعددة: أرقام صحيحة، متصاعدة، وفوق سعر الدخول — وإلا نتجاهلها
+function cleanTps(v, entry) {
+  if (!Array.isArray(v)) return null;
+  const a = v.map(Number).filter((x) => x > 0);
+  if (a.length < 2 || a.length > 6 || a.some((x, i) => i && x <= a[i - 1]) || !(a[0] > entry)) return null;
+  return a.map((x) => parseFloat(x.toFixed(4)));
+}
+
 // ─── Schemas ───────────────────────────────────
 const SignalSchema = new mongoose.Schema({
   symbol:         { type: String, required: true },
@@ -104,6 +112,7 @@ const SignalSchema = new mongoose.Schema({
   sl:             Number,
   tp:             Number,
   levelsFromAlert: Boolean,   // الهدف والوقف جايين من المؤشر نفسه (مش الافتراضي 5% / 2%)
+  tps:            [Number],   // أهداف متعددة من المؤشر — البوت بيبيع جزء عند كل هدف
   currentPrice:   Number,
   priceSession:   { type: String, default: null },
   strategy:       { type: String, default: 'TradingView' },
@@ -874,7 +883,8 @@ app.post('/webhook', express.text({ type: () => true, limit: '64kb' }), async (r
 
     const entry    = parseFloat(data.price);
     const sl       = parseFloat(data.sl) || parseFloat((entry * 0.98).toFixed(4));
-    const tp       = parseFloat(data.tp) || parseFloat((entry * 1.05).toFixed(4));
+    const tps      = cleanTps(data.tps, entry);
+    const tp       = tps ? tps[tps.length - 1] : (parseFloat(data.tp) || parseFloat((entry * 1.05).toFixed(4)));
     const session  = getMarketSession();
     const exchange = process.env.EXCHANGE || 'binance';
 
@@ -883,7 +893,8 @@ app.post('/webhook', express.text({ type: () => true, limit: '64kb' }), async (r
       action:       data.action.toUpperCase(),
       price:        entry,
       sl, tp,
-      levelsFromAlert: parseFloat(data.tp) > 0 && parseFloat(data.sl) > 0 && (data.strategy !== 'RSI7 Buy (مؤشر)' || !!data._slFromMsg),
+      levelsFromAlert: (parseFloat(data.tp) > 0 || !!tps) && parseFloat(data.sl) > 0 && (data.strategy !== 'RSI7 Buy (مؤشر)' || !!data._slFromMsg),
+      tps:          tps || undefined,
       currentPrice: entry,
       strategy:     data.strategy || 'TradingView',
       priceSession: session,
@@ -985,10 +996,11 @@ app.post('/api/admin/signals', auth, adminOnly, async (req, res) => {
     const fromInd = req.body.levelsFromAlert === true && parseFloat(tp) > 0 && parseFloat(sl) > 0;   // إعادة طلب بنفس هدف ووقف المؤشر
     const entry = parseFloat(price);
     const slVal = parseFloat(sl) || parseFloat((entry * 0.98).toFixed(4));
-    const tpVal = parseFloat(tp) || parseFloat((entry * 1.05).toFixed(4));
+    const tps = fromInd ? cleanTps(req.body.tps, entry) : null;
+    const tpVal = tps ? tps[tps.length - 1] : (parseFloat(tp) || parseFloat((entry * 1.05).toFixed(4)));
     const signal = await Signal.create({
       symbol: symbol.toUpperCase(), action: action.toUpperCase(),
-      price: entry, sl: slVal, tp: tpVal, levelsFromAlert: fromInd,
+      price: entry, sl: slVal, tp: tpVal, levelsFromAlert: fromInd, tps: tps || undefined,
       strategy: strategy || 'Manual', status: 'open', receivedAt: new Date()
     });
     res.json({ ok: true, signal });
@@ -1645,7 +1657,7 @@ app.get('/api/bot/trades', auth, adminOnly, async (req, res) => {
   try {
     const list = await Signal.find({ 'tradeResult.broker': 'sahm' })
       .sort({ 'tradeResult.at': -1 }).limit(50)
-      .select('symbol price tp sl levelsFromAlert status strategy receivedAt tradeResult closePrice currentPrice').lean();
+      .select('symbol price tp tps sl levelsFromAlert status strategy receivedAt tradeResult closePrice currentPrice').lean();
     // نربط كل شراء بصفقته في البوت (التنفيذ الفعلي + البيع + الربح)
     const ids = list.map((s) => s._id);
     const pos = await mongoose.connection.collection('botpositions').find({ signalId: { $in: ids } }).toArray();
