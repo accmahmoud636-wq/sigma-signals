@@ -878,11 +878,12 @@ async function handleWebhook(req, res) {
     wlog('✅ ' + data.action.toUpperCase() + ' ' + data.symbol.toUpperCase() + ' @ ' + data.price);
 
     // 🔴 EXIT من المؤشر: البوت يبيع كل الكمية المفتوحة على السهم (من صفقات نفس الاستراتيجية بس)
+    //    ولو أمر الشراء لسه ما اتنفذش: بيتعلّم 'بيع' — أول ما يتنفذ البوت يبيعه على طول
     if (data.action.toUpperCase() === 'EXIT') {
       const sym = data.symbol.toUpperCase(), strat = data.strategy ? String(data.strategy) : null;
       const ids = (await Signal.find({ symbol: sym, action: 'BUY', ...(strat ? { strategy: strat } : {}) }).sort({ _id: -1 }).limit(50).select('_id').lean()).map((x) => x._id);
       const r = ids.length ? await mongoose.connection.collection('botpositions').updateMany(
-        { symbol: sym, status: 'open', signalId: { $in: ids } },
+        { symbol: sym, status: { $in: ['open', 'pending', 'unfilled', 'rejected'] }, signalId: { $in: ids } },
         { $set: { action: 'sell', actionAt: new Date(), exitBy: strat || 'EXIT' } }) : { modifiedCount: 0 };
       const os = await Signal.findOne({ symbol: sym, status: 'open', ...(strat ? { strategy: strat } : {}) }).sort({ _id: -1 });
       if (os) { const px = parseFloat(data.price) || os.currentPrice; await Signal.updateOne({ _id: os._id }, { status: px >= os.price ? 'target' : 'stopped', closedAt: new Date(), closePrice: px }); }
