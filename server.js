@@ -835,7 +835,14 @@ app.get('/api/prices', auth, async (req, res) => {
 // ─── ✅ TradingView Webhook ─────────────────────
 // Webhook: بيقبل JSON حتى لو TradingView بعته كنص (text/plain) أو فيه كلام زيادة حوالين الـ JSON
 // وكل طلب بيتسجّل في webhooklogs عشان نعرف TradingView وصل ولا لأ
-app.post('/webhook', express.text({ type: () => true, limit: '64kb' }), async (req, res) => {
+// TradingView بيستنى الرد 3 ثواني بس — بنرد فوراً وبعدين نعالج الإشارة في الخلفية (الحفظ في Mongo والتليجرام بياخدوا وقت)
+app.post('/webhook', express.text({ type: () => true, limit: '64kb' }), (req, res) => {
+  res.json({ ok: true, received: true });
+  const fake = { json: () => {}, status: () => fake };      // الردود جوه المعالجة مبقاش ليها لازمة
+  handleWebhook(req, fake).catch((e) => console.error('webhook error:', e.message));
+});
+
+async function handleWebhook(req, res) {
   const raw = typeof req.body === 'string' ? req.body : JSON.stringify(req.body || {});
   const wlog = (result) => mongoose.connection.collection('webhooklogs').insertOne({
     at: new Date(), ip: req.headers['x-forwarded-for'] || req.ip, ctype: req.headers['content-type'] || '', raw: raw.slice(0, 2000), result }).catch(() => {});
@@ -869,6 +876,19 @@ app.post('/webhook', express.text({ type: () => true, limit: '64kb' }), async (r
     if (!data.action || !data.symbol) { wlog('⚠️ رسالة مش مفهومة — اتسجلت بس'); return res.json({ ok: true, ignored: 'unrecognized' }); }
     data.action = String(data.action); data.symbol = String(data.symbol).replace(/^[A-Z]+:/i, '');
     wlog('✅ ' + data.action.toUpperCase() + ' ' + data.symbol.toUpperCase() + ' @ ' + data.price);
+
+    // 🔴 EXIT من المؤشر: البوت يبيع كل الكمية المفتوحة على السهم (من صفقات نفس الاستراتيجية بس)
+    if (data.action.toUpperCase() === 'EXIT') {
+      const sym = data.symbol.toUpperCase(), strat = data.strategy ? String(data.strategy) : null;
+      const ids = (await Signal.find({ symbol: sym, action: 'BUY', ...(strat ? { strategy: strat } : {}) }).sort({ _id: -1 }).limit(50).select('_id').lean()).map((x) => x._id);
+      const r = ids.length ? await mongoose.connection.collection('botpositions').updateMany(
+        { symbol: sym, status: 'open', signalId: { $in: ids } },
+        { $set: { action: 'sell', actionAt: new Date(), exitBy: strat || 'EXIT' } }) : { modifiedCount: 0 };
+      const os = await Signal.findOne({ symbol: sym, status: 'open', ...(strat ? { strategy: strat } : {}) }).sort({ _id: -1 });
+      if (os) { const px = parseFloat(data.price) || os.currentPrice; await Signal.updateOne({ _id: os._id }, { status: px >= os.price ? 'target' : 'stopped', closedAt: new Date(), closePrice: px }); }
+      wlog('🔴 EXIT ' + sym + ' — صفقات البوت اللي هتتباع: ' + (r.modifiedCount || 0));
+      return res.json({ ok: true, exit: r.modifiedCount || 0 });
+    }
 
     if (['STOPPED','CLOSED','CLOSE'].includes(data.action.toUpperCase())) {
       const result    = (data.result || '').toUpperCase();
@@ -944,8 +964,11 @@ app.post('/webhook', express.text({ type: () => true, limit: '64kb' }), async (r
     sendTelegram(tgMsg).catch(console.error);
 
     res.json({ ok: true, signal });
-  } catch(e) { res.status(500).json({ error: e.message }); }
-});
+  } catch(e) {
+    console.error('webhook:', e.message);
+    mongoose.connection.collection('webhooklogs').insertOne({ at: new Date(), raw: raw.slice(0, 2000), result: '❌ خطأ: ' + e.message }).catch(() => {});
+  }
+}
 
 // ─── Admin ─────────────────────────────────────
 app.get('/api/admin/users', auth, adminOnly, async (req, res) => {
