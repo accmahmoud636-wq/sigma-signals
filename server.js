@@ -1340,7 +1340,7 @@ app.get('/api/bot/positions', auth, adminOnly, async (req, res) => {
     // الدمج مرة كل 20 ثانية بالكتير (مش مع كل تحديث للصفحة)
     if (Date.now() - (global._mergeAt || 0) > 20000) { global._mergeAt = Date.now(); mergeOpenPositions().catch((e) => console.log('mergeOpenPositions: ' + e.message)); }
     const open = await mongoose.connection.collection('botpositions')
-      .find({ status: { $in: ['pending', 'open', 'closing', 'selling'] } }).sort({ openedAt: -1 }).limit(20).toArray();
+      .find({ status: { $in: ['open', 'closing', 'selling'] } }).sort({ openedAt: -1 }).limit(20).toArray();   // اللي اتشرت فعلاً بس (من غير الأوامر اللي لسه ما اتنفذتش)
     res.json(open);
   } catch(e) { res.status(500).json({ error: e.message }); }
 });
