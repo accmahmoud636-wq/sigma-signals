@@ -891,6 +891,13 @@ async function handleWebhook(req, res) {
       return res.json({ ok: true, exit: r.modifiedCount || 0 });
     }
 
+    // 🚫 صفقة واحدة بس لكل سهم: لو البوت لسه شايل السهم (مفتوحة أو أمر شراء مستني) — إشارة الشراء الجديدة بتتجاهل
+    if (data.action.toUpperCase() === 'BUY') {
+      const symU = data.symbol.toUpperCase();
+      const busy = await mongoose.connection.collection('botpositions').findOne({ symbol: symU, status: { $in: ['open', 'pending'] } });
+      if (busy) { wlog('🚫 تجاهل BUY ' + symU + ' — فيه صفقة لسه ' + (busy.status === 'open' ? 'مفتوحة' : 'مستنية التنفيذ') + ' على نفس السهم'); return res.json({ ok: true, ignored: 'position-open' }); }
+    }
+
     if (['STOPPED','CLOSED','CLOSE'].includes(data.action.toUpperCase())) {
       const result    = (data.result || '').toUpperCase();
       const newStatus = result === 'TP' ? 'target' : 'stopped';
