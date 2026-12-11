@@ -440,7 +440,7 @@ async function sellNow(symbol, qty, price) {
     log('Trading unlocked - submitting the order again');
     await sleep(600);
     orderWatchUntil = Date.now() + 20000; lastOrderReply = ''; lastEntrustReply = '';
-    await submitOrder((await ticketPanel()) || panel, 'بيع');
+    await submitOrder((await ticketPanel()) || panel, 'بيع').catch((e) => { if (!/Submit button not found/.test(e.message)) throw e; log('ℹ️ بعد رمز التداول التذكرة اتقفلت — الأمر غالباً اتبعت بالفعل، بكمّل والتأكيد من المحفظة', 'warn'); });
     await confirmOrder();
   }
   await retryIfTradeTimeout(panel, 'بيع');
@@ -574,6 +574,52 @@ async function checkPending(col) {
     tg(`🧹 ${o.symbol}: شلت صفقة مكررة من المتابعة (من غير بيع) — الأسهم اللي في المحفظة متابعة في صفقة واحدة بس`);
   }
   await mergeSameSymbol(col).catch((e) => log('mergeSameSymbol: ' + e.message, 'warn'));
+  await adoptUntracked(col).catch((e) => log('adoptUntracked: ' + e.message, 'warn'));
+}
+
+// 🔄 مطابقة دايمة مع المحفظة الحقيقية: أي سهم موجود في محفظتك والبوت مش متابعه (اتقفل غلط / اتشرى من غير ما يتسجل)
+// بيرجع يتابعه بنفس هدف ووقف آخر صفقة عليه (أو نسب الإعدادات) — من غير ما يشتري أو يبيع حاجة
+const adoptSeen = new Map();
+async function adoptUntracked(col) {
+  if (C.dry) return;
+  const mkt = C.market === 'SA' ? 'SA' : 'US';
+  const holds = await holdsOf(mkt);
+  if (!holds) return;
+  const at = await pfAt(mkt);
+  if (Date.now() - at > 90000) return;                        // بيانات قديمة — نستنى التحديث
+  for (const h of holds) {
+    const sym = String(h.stockCode || '').toUpperCase();
+    const cur = Number(h.currentAmount || 0);
+    if (!sym || !(cur > 0)) continue;
+    const docs = await col.find({ symbol: sym, market: mkt }).sort({ openedAt: -1 }).limit(30).toArray();
+    // فيه حاجة شغالة على السهم (بيع مستني / أمر شراء مستني) — نسيبها للفحص بتاعها
+    if (docs.some((d) => ['closing', 'selling', 'pending', 'unfilled', 'rejected', 'error'].includes(d.status))) { adoptSeen.delete(sym); continue; }
+    // بس الأسهم اللي البوت اتعامل معاها آخر 24 ساعة — الأسهم اللي انت شاريها بإيدك ما بيلمسهاش
+    if (!docs.some((d) => Date.now() - new Date(d.openedAt || 0).getTime() < 24 * 3600 * 1000)) continue;
+    const tracked = docs.filter((d) => d.status === 'open').reduce((a, d) => a + (Number(d.qty) || 0), 0);
+    const extra = cur - tracked;
+    if (extra <= 0) { adoptSeen.delete(sym); continue; }
+    // البيانات لازم تكون بعد آخر بيع/قفل على السهم
+    const lastTouch = Math.max(0, ...docs.map((d) => Math.max(new Date(d.closedAt || 0).getTime(), new Date(d.sellSentAt || 0).getTime())));
+    if (at < lastTouch + 30000) continue;
+    // لازم نشوفها مرتين بفرق 20 ثانية على الأقل (من قراءتين مختلفتين للمحفظة) قبل ما نتبناها
+    const seen = adoptSeen.get(sym);
+    if (!seen || seen.extra !== extra) { adoptSeen.set(sym, { t: Date.now(), at, extra }); continue; }
+    if (Date.now() - seen.t < 20000 || at <= seen.at) continue;
+    adoptSeen.delete(sym);
+    const entry = round(Number(h.costPrice) || Number(docs[0] && docs[0].entry) || 0);
+    if (!(entry > 0)) continue;
+    const base = docs.find((d) => (Number(d.tp) > entry) && Number(d.sl) > 0 && Number(d.sl) < entry && Date.now() - new Date(d.openedAt || 0).getTime() < 24 * 3600 * 1000);
+    const tp = base ? base.tp : round(entry * (1 + (C.tpPct || 5) / 100));
+    const sl = base ? base.sl : round(entry * (1 - (C.slPct || 3) / 100));
+    const tps = base ? okTps(base.tps, entry) : null;
+    await col.insertOne({ symbol: sym, qty: extra, qty0: extra, entry, tp: tps ? tps[tps.length - 1] : tp, tps, tpsDone: 0, tp1: null, tp1Done: true, sl,
+      tpSrc: base ? (base.tpSrc || 'signal') : 'settings', signalId: base ? base.signalId : null, market: mkt, status: 'open',
+      openedAt: new Date(), filledAt: new Date(), orderPrice: entry, adopted: true });
+    const pc = (x) => ((x / entry - 1) * 100).toFixed(1);
+    tg(`🔄 <b>${sym}: لقيته في محفظتك والبوت مش متابعه</b> — ${extra} سهم @ ${entry}\nرجعت أتابعه: 🎯 ${tp} (+${pc(tp)}%) | 🛑 ${sl} (${pc(sl)}%)${base ? ' — من آخر صفقة عليه' : ' — من نسب الإعدادات'}`);
+    log(`🔄 متابعة سهم كان في المحفظة من غير متابعة: ${sym} ${extra} @ ${entry}`);
+  }
 }
 
 // دمج الصفقات المفتوحة على نفس السهم في صفقة واحدة:
@@ -706,6 +752,13 @@ async function monitorPositions() {
         const h = holds.find((x) => String(x.stockCode).toUpperCase() === p.symbol);
         const have = h ? Number(h.enableAmount != null ? h.enableAmount : (h.currentAmount || 0)) : 0;
         if (have <= 0) {
+          // بيانات المحفظة لازم تكون حديثة (آخر 20 ثانية وبعد التنفيذ) — غير كده نحدّث ونستنى بدل ما نشيل صفقة السهم لسه فيها
+          const at0 = await pfAt(p.market);
+          if (Date.now() - at0 > 20000 || at0 < new Date(p.filledAt || p.openedAt || 0).getTime() + 10000) {
+            await col.updateOne({ _id: p._id }, { $set: { status: 'open' } });
+            setTimeout(() => { if (!working) refreshPortfolio().catch(() => {}); }, 1000);
+            return;
+          }
           await col.updateOne({ _id: p._id }, { $set: { status: 'closed', closedAt: new Date(), reason: 'مش في المحفظة الحقيقية' } });
           tg(`ℹ️ ${p.symbol} مش موجود في المحفظة الحقيقية ${C.fundAccount || ''} — اتشال من متابعة البوت من غير بيع`);
           return;
@@ -1117,7 +1170,7 @@ async function placeBuy(sig) {
     log('Trading unlocked - submitting the order again');
     await sleep(600);
     orderWatchUntil = Date.now() + 20000; lastOrderReply = ''; lastEntrustReply = '';
-    await submitOrder((await ticketPanel()) || panel, 'شراء');
+    await submitOrder((await ticketPanel()) || panel, 'شراء').catch((e) => { if (!/Submit button not found/.test(e.message)) throw e; log('ℹ️ بعد رمز التداول التذكرة اتقفلت — الأمر غالباً اتبعت بالفعل، بكمّل والتأكيد من المحفظة', 'warn'); });
     await confirmOrder();
   }
   await retryIfTradeTimeout(panel, 'شراء');
@@ -1353,7 +1406,7 @@ async function sellOrder({ symbol, qty, price, confirm, market }) {
       pinJustAccepted = false;
       await sleep(600);
       orderWatchUntil = Date.now() + 20000; lastOrderReply = ''; lastEntrustReply = '';
-      await submitOrder((await ticketPanel()) || sp, 'بيع');
+      await submitOrder((await ticketPanel()) || sp, 'بيع').catch((e) => { if (!/Submit button not found/.test(e.message)) throw e; log('ℹ️ بعد رمز التداول التذكرة اتقفلت — الأمر غالباً اتبعت بالفعل، بكمّل والتأكيد من المحفظة', 'warn'); });
       await confirmOrder();
     }
     await retryIfTradeTimeout(sp, 'بيع');
@@ -1757,6 +1810,8 @@ async function handle(sig, Signals) {
   try {
     const r = await placeBuy(sig);
     if (r.status === 'sent') { st.trades++; st.symbols.push(sig.symbol); saveState(st); }
+    // ⚡ تأكيد التنفيذ بسرعة: نحدّث المحفظة بعد 5 و15 و30 ثانية بدل ما نستنى التحديث الدوري (كل دقيقة+)
+    if (r.status === 'sent') for (const ms of [5000, 15000, 30000]) setTimeout(() => { if (!working) refreshPortfolio().catch(() => {}); }, ms);
     // حتى لو سهم ردّت برفض بنسجّل المركز "rejected" — لو اتضح إنه اتنفذ، فحص التنفيذ هيفتحه ويراقبه عادي
     if (r.status === 'sent' || r.status === 'rejected') await mongoose.connection.collection('botpositions').insertOne({
       symbol: r.symbol, qty: r.qty, entry: r.limit, tp: r.tp, tp1: r.tp1 || null, tps: r.tps || null, sl: r.sl, tpSrc: r.tpSrc, signalId: sig._id,
