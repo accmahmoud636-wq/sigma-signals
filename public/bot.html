@@ -228,7 +228,7 @@ label.l{font-size:11px;margin-bottom:4px}
         <div class="ch-head">
           <h2>📈 الصفقات المفتوحة</h2>
           <div id="chPnl" style="display:none;flex:1;justify-content:center;align-items:center;gap:14px;min-width:0"></div>
-          <div style="display:flex;gap:4px"><button class="ch-iv on" data-iv="1m" onclick="chIv('1m')">1د</button><button class="ch-iv" data-iv="5m" onclick="chIv('5m')">5د</button><button class="ch-iv" data-iv="15m" onclick="chIv('15m')">15د</button></div>
+          <div style="display:flex;gap:4px"><button class="ch-iv on" data-iv="1m" onclick="chIv('1m')">1د</button><button class="ch-iv" data-iv="5m" onclick="chIv('5m')">5د</button><button class="ch-iv" data-iv="15m" onclick="chIv('15m')">15د</button><button class="ch-iv" title="يفتح نفس السهم على TradingView فريم 15 ثانية (حسابك)" onclick="chTV()">📺 TradingView 15ث</button></div>
         </div>
         <div class="ch-tabs" id="chTabs"></div>
         <div class="ch-info" id="chInfo"></div>
@@ -888,6 +888,8 @@ load(true); loadStats(); loadTrades(); loadLogs(); loadPF(); anRange('today'); l
 setInterval(()=>{ load(false); loadStats(); loadTrades(); loadLogs(); loadPF(); loadAN(); loadWH(); }, 30000);
 
 // ===== 📈 شارت الصفقات المفتوحة =====
+// 📺 فتح السهم على TradingView بنفس فريم 15 ثانية (مطابق 100% لأنه نفس الشارت بتاعك)
+function chTV(){ if(!chSym) return; window.open('https://www.tradingview.com/chart/?symbol='+encodeURIComponent(chSym)+'&interval=15S','tv_'+chSym); }
 let CHP=[], chSym=null, chIvl='1m', chart=null, cs=null, vs=null, chLines=[], lvl={tp:null,sl:null}, drag=null;
 // إعدادات الشارت (بتتحفظ في المتصفح)
 let CHO={hollow:true,zones:true,vwap:true,ema9:false,ema20:false}; try{ Object.assign(CHO, JSON.parse(localStorage.getItem('ch_opts')||'{}')); }catch(_){}
