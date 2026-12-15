@@ -960,7 +960,9 @@ async function retryIfTradeTimeout(panel, side) {
   if (!ok) { await pushShot('جلسة التداول انتهت'); throw new Error('جلسة التداول في سهم انتهت وما لقيتش مكان أدخل فيه رمز التداول — افتح سهم ودخّل الرمز مرة'); }
   await sleep(700);
   orderWatchUntil = Date.now() + 20000; lastOrderReply = ''; lastEntrustReply = ''; pinJustAccepted = false;
-  await submitOrder((await ticketPanel()) || panel, side);
+  // بعد إعادة الرمز ساعات سهم بتكون نفذت الأمر الأول وقفلت التذكرة — ما نعتبرهاش فشل، التأكيد من المحفظة
+  const resent = await submitOrder((await ticketPanel()) || panel, side).then(() => true).catch((e) => { if (!/Submit button not found/.test(e.message)) throw e; log('ℹ️ بعد إعادة رمز التداول التذكرة اتقفلت — الأمر الأول غالباً اتنفذ، بكمّل والتأكيد من المحفظة', 'warn'); return false; });
+  if (!resent) return true;
   await confirmOrder();
   const r2 = await waitEntrust(5000);
   if (TRADE_TIMEOUT(r2)) throw new Error('سهم لسه بتقول جلسة التداول انتهت بعد إدخال الرمز');
