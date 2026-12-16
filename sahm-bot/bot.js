@@ -1164,6 +1164,7 @@ async function placeBuy(sig) {
   await assertRealFund(panel);
   orderWatchUntil = Date.now() + 40000; lastOrderReply = ''; lastEntrustReply = '';
   pinJustAccepted = false;
+  confirmClicked = false; lastBuyInfo = info;
   await submitOrder(panel, 'شراء');
   await confirmOrder();
   if (pinJustAccepted) {
@@ -1288,6 +1289,8 @@ async function enterPinIfAsked() {
   return true;
 }
 
+let confirmClicked = false; // البوت ضغط "تأكيد" على أمر الشراء الحالي
+let lastBuyInfo = null;
 async function confirmOrder() {
   await sleep(450);
   await enterPinIfAsked();
@@ -1306,6 +1309,7 @@ async function confirmOrder() {
     }
     return out;
   }).catch(() => []);
+  if (info.some((x) => x.clicked)) confirmClicked = true;
   if (info.length) log('🪟 بعد الإرسال: ' + info.map((x) => `"${x.text}" [${x.btns.join(' | ')}]${x.clicked ? ' ← ضغطت ' + x.clicked : ''}`).join(' ¦ ').slice(0, 500));
   await sleep(600);
   if (await page.locator('input[type=password]:visible').count()) { await pushShot('رمز التداول مرفوض'); throw new Error('سهم لسه طالبة رمز التداول — اتأكد إن الرمز المحفوظ في الإعدادات صح'); }
@@ -1839,6 +1843,20 @@ async function handle(sig, Signals) {
       log(`🔍 زراير التداول: ${await page.locator('button.trade-button').count()} | مسجل: ${await isLoggedIn()}`, 'warn');
     } catch (_) {}
     await page.keyboard.press('Escape').catch(() => {});
+    // البوت كان ضغط "تأكيد" قبل الخطأ ← الأمر غالباً وصل سهم. نسجله "مستني التأكيد" وفحص المحفظة يفتحه لو اتنفذ (أو يلغيه بعد 6 ساعات)
+    const bi = lastBuyInfo;
+    if (confirmClicked && bi && String(bi.symbol).toUpperCase() === String(sig.symbol).toUpperCase()) {
+      confirmClicked = false; lastBuyInfo = null;
+      await mongoose.connection.collection('botpositions').insertOne({
+        symbol: bi.symbol, qty: bi.qty, entry: bi.limit, tp: bi.tp, tp1: bi.tp1 || null, tps: bi.tps || null, sl: bi.sl, tpSrc: bi.tpSrc, signalId: sig._id,
+        market: C.market === 'SA' ? 'SA' : 'US', status: 'rejected', openedAt: new Date(), orderPrice: bi.limit, afterError: e.message.slice(0, 120) });
+      const st2 = loadState(); st2.trades++; st2.symbols.push(sig.symbol); saveState(st2);
+      for (const ms of [5000, 15000, 30000]) setTimeout(() => { if (!working) refreshPortfolio().catch(() => {}); }, ms);
+      await Signals.updateOne({ _id: sig._id }, { $set: { tradeResult: { broker: 'sahm', status: 'sent', warn: e.message, at: new Date() } } });
+      log(`⚠️ ${sig.symbol}: حصل خطأ بعد ما ضغطت تأكيد (${e.message.split('\n')[0]}) — الأمر غالباً وصل سهم، بتابعه من المحفظة`, 'warn');
+      tg(`⚠️ <b>${sig.symbol}: خطأ بعد تأكيد الأمر</b> — غالباً اتنفذ\nالبوت هيتأكد من المحفظة ويتابعه بالهدف والوقف لو لقاه`, 'warn');
+      return;
+    }
     await Signals.updateOne({ _id: sig._id }, { $set: { tradeResult: { broker: 'sahm', status: 'error', error: e.message, at: new Date() } } });
     tg(`❌ <b>فشل التنفيذ</b> ${tag}\n${e.message}`, 'error');
   }
