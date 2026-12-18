@@ -1348,10 +1348,18 @@ app.get('/api/bot/positions', auth, adminOnly, async (req, res) => {
 });
 
 // Manual position actions (platform buttons and Telegram buttons): sell now / sell half / stop to breakeven
-async function positionAction(id, type) {
+async function positionAction(id, type, price) {
   const col = mongoose.connection.collection('botpositions');
   const p = await col.findOne({ _id: new mongoose.Types.ObjectId(id) });
   if (!p || !['open', 'pending'].includes(p.status)) return { ok: false, msg: 'الصفقة مش مفتوحة' };
+  // اتباعت برا البوت (من تطبيق سهم): نقفلها في المنصة بسعر البيع اللي اتكتب — من غير أي أمر لسهم
+  if (type === 'manual') {
+    const px = Number(price) > 0 ? Number(price) : (Number(p.lastPrice) || Number(p.entry));
+    const qty = Number(p.qty) || 0, entry = Number(p.entry) || px;
+    const pct = +((px / entry - 1) * 100).toFixed(2), pnl = +((px - entry) * qty).toFixed(2);
+    await col.updateOne({ _id: p._id, status: { $in: ['open', 'pending'] } }, { $set: { status: 'closed', closedAt: new Date(), exitPrice: px, pct, pnl, reason: '✋ اتباعت يدوي من سهم' }, $unset: { action: '' } });
+    return { ok: true, msg: `✅ ${p.symbol} اتقفلت في المنصة على $${px} (${pct >= 0 ? '+' : ''}${pct}%) — من غير أمر لسهم` };
+  }
   if (type === 'be') {
     await col.updateOne({ _id: p._id }, { $set: { sl: p.entry, levelsEditedAt: new Date() } });
     return { ok: true, msg: `🛡️ ${p.symbol}: الوقف بقى على الدخول ${p.entry}` };
@@ -1364,7 +1372,7 @@ async function positionAction(id, type) {
   return { ok: false, msg: 'أمر غير معروف' };
 }
 app.post('/api/bot/positions/:id/action', auth, adminOnly, async (req, res) => {
-  try { res.json(await positionAction(req.params.id, String((req.body || {}).type || ''))); }
+  try { res.json(await positionAction(req.params.id, String((req.body || {}).type || ''), (req.body || {}).price)); }
   catch (e) { res.status(500).json({ ok: false, msg: e.message }); }
 });
 
