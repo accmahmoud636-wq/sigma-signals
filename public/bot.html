@@ -349,6 +349,8 @@ body.on-dash .kpis{display:none}
           <button class="pf-tab on" data-d="30" onclick="spSet('d',30)">30 يوم</button>
           <button class="pf-tab" data-d="365" onclick="spSet('d',365)">سنة</button>
           <select class="sel" id="spStrat" style="width:auto" onchange="spDraw()"><option value="">كل المؤشرات</option></select>
+          <button class="pf-tab" id="spRef" onclick="spLoad(true)" title="هات آخر الإشارات والأسعار دلوقتي">🔄 تحديث</button>
+          <span class="hint" id="spAt"></span>
           <select class="sel" id="spSt" style="width:auto" onchange="spDraw()"><option value="">كل الحالات</option><option value="target">🎯 ربح</option><option value="stopped">🛑 خسارة</option><option value="open">⏳ مفتوحة</option></select>
         </div>
       </div>
@@ -1337,7 +1339,7 @@ const spP = (v) => v == null || !isFinite(v) ? '—' : (v >= 1 ? (+v).toFixed(2)
 const spPc = (v) => v == null || !isFinite(v) ? '<span style="color:var(--muted2)">—</span>' : '<b style="color:' + (v > 0 ? 'var(--green)' : v < 0 ? 'var(--red)' : 'var(--muted2)') + '">' + (v > 0 ? '+' : '') + v.toFixed(1) + '%</b>';
 const spAvg = (a) => a.length ? a.reduce((x, y) => x + y, 0) / a.length : null;
 function spPct(x) { const out = x.status === 'open' ? x.currentPrice : x.closePrice; return out && x.price ? (out / x.price - 1) * 100 : null; }
-function spPeak(x) { const pk = Math.max(x.peak || 0, x.status !== 'open' ? x.closePrice || 0 : x.currentPrice || 0); return pk && x.price ? (pk / x.price - 1) * 100 : null; }
+function spPeak(x) { const pk = Math.max(x.peak || 0, x.status !== 'open' ? x.closePrice || 0 : x.currentPrice || 0, x.price || 0); return pk && x.price ? (pk / x.price - 1) * 100 : null; }
 function spPos(x) {   // نتيجة المحفظة
   const p = x.pos, b = x.bot;
   if (p && p.status === 'closed' && p.pct != null) return { t: 'اتباعت' + (p.reason ? ' · ' + spE(p.reason) : ''), v: +p.pct };
@@ -1349,10 +1351,15 @@ function spPos(x) {   // نتيجة المحفظة
   return { t: '<span style="color:var(--muted2)">—</span>', v: null };
 }
 function spSet(k, v) { SPD = v; document.querySelectorAll('#spCard [data-d]').forEach((b) => b.classList.toggle('on', +b.dataset.d === v)); spLoad(); }
-async function spLoad() {
-  try { const r = await fetch('/api/bot/signal-perf?days=' + SPD, { headers: H }); if (!r.ok) throw 0; SP = await r.json(); }
-  catch (_) { $('spRows').innerHTML = '<tr><td colspan="10" class="hint">تعذّر التحميل — اتأكد إن server.js الجديد اترفع</td></tr>'; return; }
+async function spLoad(btn) {
+  const b = $('spRef'); if (btn && b) { b.disabled = true; b.textContent = '⏳ بيحدّث...'; }
+  try { const r = await fetch('/api/bot/signal-perf?days=' + SPD + '&_=' + Date.now(), { headers: H, cache: 'no-store' }); if (!r.ok) throw 0; SP = await r.json(); }
+  catch (_) {
+    if (b) { b.disabled = false; b.textContent = '🔄 تحديث'; } $('spRows').innerHTML = '<tr><td colspan="10" class="hint">تعذّر التحميل — اتأكد إن server.js الجديد اترفع</td></tr>'; return; }
   const sel = $('spStrat'), cur = sel.value, ss = [...new Set(SP.map((x) => x.strategy || '—'))].sort();
+  if (b) { b.disabled = false; b.textContent = '🔄 تحديث'; }
+  $('spAt').textContent = 'آخر تحديث ' + new Date().toLocaleTimeString('en-GB');
+  if (btn) toast('✅ اتحدّث — ' + SP.length + ' إشارة');
   sel.innerHTML = '<option value="">كل المؤشرات</option>' + ss.map((x) => '<option' + (x === cur ? ' selected' : '') + '>' + spE(x) + '</option>').join('');
   spDraw();
 }
@@ -1367,7 +1374,7 @@ function spDraw() {
     const w = cl.filter((x) => (spPct(x) || 0) > 0).length, l = cl.length - w;
     const pk = a.map(spPeak).filter((v) => v != null);
     const ex = a.filter((x) => x.pos && x.pos.status === 'closed' && x.pos.pct != null).map((x) => +x.pos.pct);
-    const execd = a.filter((x) => x.pos && !['rejected', 'unfilled'].includes(x.pos.status)).length;
+    const execd = a.filter((x) => x.pos && (['open', 'closing', 'selling'].includes(x.pos.status) || (x.pos.status === 'closed' && x.pos.pct != null))).length;
     return '<tr><td><b>' + spE(k) + '</b></td><td>' + a.length + '</td><td>' + cl.length + '</td><td><span style="color:var(--green)">' + w + '</span> / <span style="color:var(--red)">' + l + '</span></td>' +
       '<td>' + (cl.length ? Math.round(w / cl.length * 100) + '%' : '—') + '</td><td>' + spPc(spAvg(pc)) + '</td><td>' + spPc(pc.length ? pc.reduce((x, y) => x + y, 0) : null) + '</td>' +
       '<td>' + spPc(spAvg(pk)) + '</td><td>' + execd + '</td><td>' + spPc(spAvg(ex)) + '</td></tr>';
