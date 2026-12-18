@@ -1729,7 +1729,9 @@ async function checkCommands() {
   if (!cmd || cmd.id === lastCmd) return;
   lastCmd = cmd.id;
   // أمر قديم (من قبل إعادة التشغيل أو اتأخر ورا شغل تاني) ما ننفذوش — بس نقول للمنصة
-  if (cmd.at && Date.now() - new Date(cmd.at).getTime() > 2 * 60 * 1000) {
+  // الدخول والرمز بيستنوا لحد 6 دقايق (صفحة سهم ممكن تبقى بطيئة) — باقي الأوامر دقيقتين
+  const maxAge = (cmd.type === 'login' || cmd.type === 'otp') ? 6 * 60 * 1000 : 2 * 60 * 1000;
+  if (cmd.at && Date.now() - new Date(cmd.at).getTime() > maxAge) {
     if (cmd.type === 'login' || cmd.type === 'otp') await setLogin('error', '⏱️ الطلب اتأخر على البوت — دوس اتصال تاني').catch(() => {});
     return;
   }
