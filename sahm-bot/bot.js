@@ -1467,6 +1467,13 @@ const setLogin = (loginState, loginMsg) =>
   Settings.updateOne({ key: 'sahm' }, { $set: { loginState, loginMsg }, $unset: { command: '' } }).catch(() => {});
 
 // نافذة الدخول في سهم بتفتح جوه iframe — فبندوّر في كل الإطارات
+async function safeClick(l, what) {
+  try { await l.click({ timeout: 6000 }); return; } catch (_) {}
+  try { await l.click({ timeout: 4000, force: true }); log('ضغطة إجبارية: ' + what, 'warn'); return; } catch (_) {}
+  try { await l.dispatchEvent('click'); log('ضغطة مباشرة: ' + what, 'warn'); return; } catch (e) {
+    throw new Error('مش قادر أضغط ' + what + ' في صفحة سهم');
+  }
+}
 async function inFrames(make, timeout = 15000) {
   const end = Date.now() + timeout;
   while (Date.now() < end) {
@@ -1494,8 +1501,8 @@ async function openLoginModal() {
     // زرار التداول بيفتح نافذة الدخول لما تكون مش مسجل
     const btn = page.getByText(/التسجيل\s*\/\s*تسجيل الدخول/).locator('visible=true').first();
     const tb = page.locator('button.trade-button').locator('visible=true').first();
-    if (await btn.count()) await btn.click();
-    else if (await tb.count()) await tb.click();
+    if (await btn.count()) await safeClick(btn, 'زرار تسجيل الدخول');
+    else if (await tb.count()) await safeClick(tb, 'زرار تسجيل الدخول');
     else throw new Error('صفحة سهم ما فتحتش زي المتوقع');
     phoneIn = await findPhone(20000);
     if (!phoneIn) throw new Error('خانة رقم الجوال ما ظهرتش');
@@ -1562,7 +1569,7 @@ async function startLogin(phone, method) {
   await pickSaudiCode();
   await phoneIn.fill(phone);
   const m = await inFrames((f) => f.getByText(method === 'whatsapp' ? 'واتساب' : 'الرسائل النصية', { exact: true }), 3000);
-  if (m) await m.click();
+  if (m) await safeClick(m, 'اختيار ' + (method === 'whatsapp' ? 'واتساب' : 'الرسائل'));
   let send = await inFrames((f) => f.getByText('إرسال الرمز', { exact: true }), 5000);
   if (!send) send = await inFrames((f) => f.getByRole('button', { name: /إرسال|ارسال|رمز التحقق|متابعة|التالي|Send|Continue|Next/i }).filter({ hasNotText: /تسجيل الخروج/ }), 6000);
   if (!send) {
@@ -1582,7 +1589,7 @@ async function startLogin(phone, method) {
     resp.push(`${r.status()} ${r.url().replace(/^https?:\/\//, '').slice(0, 70)} → ${body}`);
   };
   page.on('response', onResp);
-  await send.click();
+  await safeClick(send, 'زرار إرسال الرمز');
   await sleep(6000);
   page.off('response', onResp);
   // ردّ سهم على طلب الكود: لو رفضت نعرض السبب في المنصة بدل "اتبعت"
@@ -1616,7 +1623,7 @@ async function submitOtp(code) {
   const sub = await inFrames((f) => f.getByRole('button', { name: /التسجيل\s*\/\s*تسجيل الدخول|تسجيل الدخول|تأكيد/ }), 5000)
     || await inFrames((f) => f.getByText(/التسجيل\s*\/\s*تسجيل الدخول/).last(), 3000);
   if (!sub) throw new Error('زرار تأكيد الدخول مش ظاهر');
-  await sub.click();
+  await safeClick(sub, 'زرار تأكيد الرمز');
   for (let i = 0; i < 10; i++) {
     await sleep(1500);
     if (await isLoggedIn()) {
