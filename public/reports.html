@@ -9,6 +9,7 @@
 :root{--bg:#060810;--bg2:#0a0d14;--bg3:#0d1117;--card:#0f1521;--border:rgba(212,175,55,.12);--border2:rgba(212,175,55,.2);--gold:#d4af37;--gold2:#f5d070;--gold3:rgba(212,175,55,.08);--green:#00d97e;--red:#ff4d4d;--blue:#4da6ff;--yellow:#f0b429;--text:#d0dce8;--muted:#445566;--muted2:#607080;--mono:'IBM Plex Mono',monospace;--ar:'Tajawal',sans-serif}
 *{box-sizing:border-box;margin:0;padding:0}
 body{background:var(--bg);color:var(--text);font-family:var(--ar);min-height:100vh}
+.emb header{display:none!important}.emb body{background:transparent}.emb .wrap{margin-top:0}
 header{background:var(--bg2);border-bottom:1px solid var(--border);padding:0 20px;height:52px;display:flex;align-items:center;gap:12px;position:sticky;top:0;z-index:100}
 .logo{display:flex;align-items:center;gap:8px;text-decoration:none}
 .logo-icon{width:32px;height:32px;background:linear-gradient(135deg,var(--gold),var(--gold2));border-radius:7px;display:flex;align-items:center;justify-content:center;font-size:14px}
@@ -99,6 +100,7 @@ tr:hover td{background:rgba(212,175,55,.02)}
 <script src="/nav.js" defer></script>
 </head>
 <body>
+<script>if (window.top !== window) document.documentElement.classList.add('emb');</script>
 
 <header>
   <a class="logo" href="/">

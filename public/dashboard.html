@@ -8,10 +8,10 @@
 <style>
 :root{--bg:#0A0E13;--card:#121821;--card2:#0F151C;--line:#1E2733;--text:#E6EBF1;--muted:#8C99A8;--muted2:#AEB9C6;--gold:#E8B84A;--gold2:#F5D27E;--green:#4ADE80;--red:#F87171;--amber:#F59E0B;--ar:'Cairo',sans-serif;--bg2:#0D1017;--border:#1E2733;--border2:#2A3544}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--text);font-family:var(--ar)}
+body{margin:0;background:transparent;color:var(--text);font-family:var(--ar)}
 a{color:var(--gold)}a:hover{color:var(--gold2)}
 .num{font-family:'JetBrains Mono',monospace;direction:ltr;unicode-bidi:isolate}
-.wrap{max-width:1360px;margin:0 auto;padding:24px 20px 48px;display:flex;flex-direction:column;gap:18px}
+.wrap{max-width:1360px;margin:0 auto;padding:0 0 12px;display:flex;flex-direction:column;gap:18px}
 .row{display:flex;flex-wrap:wrap;gap:14px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:20px;display:flex;flex-direction:column;gap:12px;min-width:0}
 .card h2{margin:0;font-size:18px;font-weight:700}
@@ -40,20 +40,10 @@ svg{display:block}
 </style>
 </head>
 <body>
-<script src="/nav.js" defer></script>
+<script>if (window.top === window) location.replace('/bot');</script>
 <div class="wrap">
 
-<header class="row" style="align-items:center;justify-content:space-between">
-  <div style="display:flex;align-items:center;gap:14px">
-    <div style="width:44px;height:44px;border-radius:12px;background:var(--gold);color:#0A0E13;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:22px">M</div>
-    <div><div style="font-size:22px;font-weight:800;letter-spacing:1px">MILLIONAIRE</div><div class="lbl" id="upd">بيحمّل…</div></div>
-  </div>
-  <div class="row" style="align-items:center;gap:10px">
-    <span class="pill" id="botSt"><span class="dot"></span>…</span>
-    <span class="pill">آخر إشارة: <span class="num" id="lastSig">—</span></span>
-    <a class="btn" href="/bot">التحكم في البوت</a>
-  </div>
-</header>
+<div class="lbl" style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px"><span id="upd">بيحمّل…</span><span>آخر إشارة: <span class="num" id="lastSig">—</span></span></div>
 
 <section class="row">
   <div class="card" style="flex:2 1 300px">
@@ -83,25 +73,13 @@ svg{display:block}
   </div>
 </section>
 
-<section class="row">
-  <div class="card" style="flex:3 1 420px">
-    <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px">
-      <h2>الصفقة المفتوحة: <span class="num" id="pSym">—</span></h2>
-      <span class="num" style="font-size:22px;font-weight:700" id="pPct"></span>
-    </div>
-    <div class="row sub" style="gap:18px" id="pInfo"></div>
-    <div id="pTabs" class="row" style="gap:8px"></div>
-    <svg id="ch" viewBox="0 0 600 180" style="width:100%;height:180px" role="img" aria-label="شارت الصفقة المفتوحة"></svg>
-    <div class="row lbl" style="gap:18px;font-size:13px"><span>— — الدخول</span><span class="r">— الوقف</span><span class="g">— الهدف</span></div>
-  </div>
-  <div class="card" style="flex:2 1 320px">
-    <h2>السجل المباشر</h2>
-    <div class="log" id="log"></div>
-  </div>
+<section class="card">
+  <div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:8px"><h2>المفتوح الآن</h2><a href="#" onclick="go('trade');return false">الشارت والتحكم ←</a></div>
+  <div id="opl" style="display:flex;flex-direction:column"></div>
 </section>
 
 <section class="card">
-  <div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:8px"><h2>صفقات النهارده</h2><a href="/reports.html">كل الصفقات</a></div>
+  <div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:8px"><h2>صفقات النهارده</h2><a href="#" onclick="go('an');return false">كل الصفقات ←</a></div>
   <div style="overflow-x:auto">
     <table class="tbl">
       <thead><tr><th>الوقت</th><th>السهم</th><th>الاستراتيجية</th><th>دخول</th><th>خروج</th><th>الحركة</th><th>الربح $</th><th>سبب الخروج</th></tr></thead>
@@ -138,21 +116,13 @@ function reasonKey(s) {
   return s.length > 60 ? s.slice(0, 60) + '…' : (s || 'سبب غير معروف');
 }
 
-let POS = [], PSEL = 0;
 
 async function load() {
-  const [st, stats, sigs, ex, pos, logs] = await Promise.all([
-    J('/api/bot/settings').catch(() => ({})), J('/api/bot/stats').catch(() => ({})),
+  const [stats, sigs, ex, pos] = await Promise.all([
+    J('/api/bot/stats').catch(() => ({})),
     J('/api/signals?limit=500').catch(() => []), J('/api/bot/executed').catch(() => []),
-    J('/api/bot/positions').catch(() => []), J('/api/bot/logs').catch(() => [])
+    J('/api/bot/positions').catch(() => [])
   ]);
-
-  // حالة البوت
-  const age = st.heartbeat ? (Date.now() - new Date(st.heartbeat)) / 1000 : 1e9;
-  const b = $('botSt');
-  if (st.paused) { b.style.color = 'var(--gold)'; b.innerHTML = '<span class="dot"></span>البوت متوقف مؤقتًا'; }
-  else if (age < 180) { b.style.color = 'var(--green)'; b.innerHTML = '<span class="dot"></span>البوت شغال'; }
-  else { b.style.color = 'var(--red)'; b.innerHTML = '<span class="dot"></span>البوت مش بيرد' + (st.heartbeat ? ' (من ' + Math.round(age / 60) + ' د)' : ''); }
 
   // الأرقام الكبيرة
   $('bp').textContent = money(stats.buyingPower);
@@ -205,16 +175,14 @@ async function load() {
       '<div class="lbl" style="font-size:12px">درجة الإشارة من 100 هتظهر هنا لما نضيفها للسيرفر.</div>';
   }
 
-  // الصفقات المفتوحة
-  POS = pos; if (PSEL >= POS.length) PSEL = 0;
-  $('pTabs').innerHTML = POS.length > 1 ? POS.map((x, i) => '<button class="btn" style="min-height:36px;padding:0 12px' + (i === PSEL ? ';border-color:var(--gold);color:var(--gold)' : '') + '" onclick="PSEL=' + i + ';drawPos()">' + esc(x.symbol) + '</button>').join('') : '';
-  drawPos();
-
-  // السجل
-  $('log').innerHTML = logs.length ? logs.slice(0, 40).map((l) => {
-    const c = l.level === 'error' ? 'r' : l.level === 'warn' ? 'y' : '';
-    return '<div><span class="num m" style="flex:none">' + tm(l.at) + '</span><span class="' + c + '">' + esc(String(l.msg || '').replace(/<[^>]+>/g, '')) + '</span></div>';
-  }).join('') : '<div class="empty">مفيش سجل</div>';
+  // المفتوح الآن: سطر لكل صفقة
+  $('opl').innerHTML = pos.length ? pos.map((x) => {
+    const lp = x.lastPrice || x.entry, c = (lp / x.entry - 1) * 100;
+    return '<a href="#" onclick="go(\'trade\');return false" style="display:flex;flex-wrap:wrap;gap:16px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line);color:var(--text);text-decoration:none;font-size:14px">' +
+      '<b class="num" style="min-width:70px">' + esc(x.symbol) + '</b><span class="num ' + cls(c) + '" style="min-width:70px">' + pct(c) + '</span>' +
+      '<span class="sub">دخول <span class="num">' + px(x.entry) + '</span></span><span class="sub">الوقف <span class="num r">' + px(x.sl) + '</span></span>' +
+      '<span class="sub">الهدف <span class="num g">' + px(x.tp) + '</span></span>' + (x.status !== 'open' ? '<span class="y">بيتباع…</span>' : '') + '</a>';
+  }).join('') : '<div class="empty">مفيش صفقات مفتوحة</div>';
 
   // جدول اليوم
   $('tb').innerHTML = td.length ? td.map((t) => {
@@ -229,38 +197,7 @@ async function load() {
   $('upd').textContent = 'آخر تحديث ' + new Date().toLocaleTimeString('en-GB');
 }
 
-async function drawPos() {
-  const svg = $('ch');
-  document.querySelectorAll('#pTabs .btn').forEach((b, i) => { b.style.borderColor = i === PSEL ? 'var(--gold)' : ''; b.style.color = i === PSEL ? 'var(--gold)' : ''; });
-  const p = POS[PSEL];
-  if (!p) { $('pSym').textContent = '—'; $('pPct').textContent = ''; $('pInfo').innerHTML = '<span>مفيش صفقة مفتوحة دلوقتي</span>'; svg.innerHTML = ''; return; }
-  $('pSym').textContent = p.symbol;
-  let cs = [];
-  try { cs = (await J('/api/bot/candles?symbol=' + encodeURIComponent(p.symbol) + '&interval=1m')).candles || []; } catch (_) {}
-  const from = new Date(p.filledAt || p.openedAt).getTime() / 1000 - 30 * 60;
-  cs = cs.filter((c) => c.time >= from);
-  const last = cs.length ? cs[cs.length - 1].close : (p.lastPrice || p.entry);
-  const ch = (last / p.entry - 1) * 100;
-  $('pPct').className = 'num ' + cls(ch); $('pPct').textContent = pct(ch);
-  $('pInfo').innerHTML = '<span>دخول <span class="num" style="color:var(--text)">' + px(p.entry) + '</span></span><span>الحالي <span class="num" style="color:var(--text)">' + px(last) + '</span></span>' +
-    '<span>الوقف <span class="num r">' + px(p.sl) + '</span></span><span>الهدف <span class="num g">' + px(p.tp) + '</span></span><span>الكمية <span class="num">' + esc(p.qty) + '</span></span>';
-  if (cs.length < 2) { svg.innerHTML = '<rect width="600" height="180" rx="10" fill="#0F151C"/><text x="300" y="95" fill="#8C99A8" font-size="14" text-anchor="middle">مفيش شموع متاحة</text>'; return; }
-  const tpShow = p.tp && p.tp < p.entry * 1.6 ? p.tp : null;   // الهدف البعيد (تريلنج) ما نرسموش عشان ما يضغطش الشارت
-  const vals = cs.flatMap((c) => [c.high, c.low]).concat([p.entry, p.sl].filter(Boolean), tpShow ? [tpShow] : []);
-  const lo = Math.min(...vals), hi = Math.max(...vals), pad = (hi - lo) * 0.08 || 0.01;
-  const Y = (v) => 170 - (v - (lo - pad)) / ((hi + pad) - (lo - pad)) * 160;
-  const X = (i) => i / (cs.length - 1) * 600;
-  const pts = cs.map((c, i) => X(i).toFixed(1) + ',' + Y(c.close).toFixed(1)).join(' ');
-  const ei = Math.max(0, cs.findIndex((c) => c.time >= new Date(p.filledAt || p.openedAt).getTime() / 1000));
-  let h = '<rect width="600" height="180" rx="10" fill="#0F151C"/>';
-  if (last > p.entry) h += '<rect x="' + X(ei) + '" y="' + Y(last) + '" width="' + (600 - X(ei)) + '" height="' + (Y(p.entry) - Y(last)) + '" fill="#4ADE80" fill-opacity="0.08"/>';
-  h += '<line x1="0" x2="600" y1="' + Y(p.entry) + '" y2="' + Y(p.entry) + '" stroke="#8C99A8" stroke-dasharray="4 4"/>';
-  if (p.sl) h += '<line x1="0" x2="600" y1="' + Y(p.sl) + '" y2="' + Y(p.sl) + '" stroke="#F87171" stroke-width="1.5"/>';
-  if (tpShow) h += '<line x1="0" x2="600" y1="' + Y(tpShow) + '" y2="' + Y(tpShow) + '" stroke="#4ADE80" stroke-width="1.5"/>';
-  h += '<polyline fill="none" stroke="#E8B84A" stroke-width="2.5" points="' + pts + '"/>';
-  h += '<circle cx="' + X(ei) + '" cy="' + Y(p.entry) + '" r="5" fill="#E6EBF1"/><circle cx="600" cy="' + Y(last) + '" r="5" fill="#E8B84A"/>';
-  svg.innerHTML = h;
-}
+function go(t) { try { parent.mtab(t); parent.scrollTo({ top: 0 }); } catch (_) {} }
 
 load().catch(() => {});
 setInterval(() => { if (!document.hidden) load().catch(() => {}); }, 15000);

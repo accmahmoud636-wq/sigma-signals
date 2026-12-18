@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>MILLIONAIRE · التداول الآلي</title>
+<title>MILLIONAIRE · التداول</title>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Tajawal:wght@400;500;700;900&display=swap" rel="stylesheet">
 <style>
 :root{--bg:#060810;--bg2:#0a0d14;--bg3:#0d1117;--border:rgba(212,175,55,.12);--border2:rgba(212,175,55,.22);--gold:#d4af37;--gold2:#f5d070;--gold3:rgba(212,175,55,.08);--green:#00d97e;--red:#ff4d4d;--blue:#4da6ff;--yellow:#ffc940;--purple:#b48cff;--text:#d0dce8;--muted2:#607080;--mono:'IBM Plex Mono',monospace;--ar:'Tajawal',sans-serif}
@@ -142,6 +142,8 @@ label.l{font-size:11px;margin-bottom:4px}
 .mt{background:none;border:none;border-bottom:2px solid transparent;color:var(--muted2);padding:9px 16px;font-family:var(--ar);font-size:13px;font-weight:700;cursor:pointer}
 .mt.on{color:var(--gold);border-bottom-color:var(--gold)}
 .pane{display:none}.pane.on{display:block}
+.subpg{display:block;width:100%;min-height:600px;border:0;background:transparent;margin-bottom:12px}
+body.on-dash .kpis{display:none}
 .tools{display:grid;grid-template-columns:1fr 1fr;gap:6px}.tools .btn{font-size:12px;padding:7px}
 /* الشارت */
 .ch-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px}.ch-head h2{margin:0}
@@ -215,14 +217,20 @@ label.l{font-size:11px;margin-bottom:4px}
 
 <div class="wrap">
   <div class="mtabs">
-    <button class="mt on" data-p="trade" onclick="mtab('trade')">📈 التداول</button>
+    <button class="mt on" data-p="dash" onclick="mtab('dash')">📊 الداشبورد</button>
+    <button class="mt" data-p="trade" onclick="mtab('trade')">📈 الصفقات</button>
     <button class="mt" data-p="logs" onclick="mtab('logs')">🧾 السجلات</button>
-    <button class="mt" data-p="an" onclick="mtab('an')">📊 التحليلات</button>
+    <button class="mt" data-p="an" onclick="mtab('an')">📋 التقارير</button>
     <button class="mt" data-p="set" onclick="mtab('set')">⚙️ الإعدادات</button>
   </div>
 
-  <!-- ===== 📈 التداول ===== -->
-  <section class="pane on" id="p-trade">
+  <!-- ===== 📊 الداشبورد ===== -->
+  <section class="pane on" id="p-dash">
+    <iframe class="subpg" id="fr-dash" data-src="/dashboard.html?embed=1" title="الداشبورد"></iframe>
+  </section>
+
+  <!-- ===== 📈 الصفقات ===== -->
+  <section class="pane" id="p-trade">
     <div class="g21">
       <div class="card" id="chCard">
         <div class="ch-head">
@@ -330,8 +338,27 @@ label.l{font-size:11px;margin-bottom:4px}
     </div>
   </section>
 
-  <!-- ===== 📊 التحليلات ===== -->
+  <!-- ===== 📋 التقارير ===== -->
   <section class="pane" id="p-an">
+    <div class="card" id="spCard">
+      <div class="row-h">
+        <h2>📡 أداء المؤشرات — كل إشارة ونتيجتها</h2>
+        <div class="an-f">
+          <button class="pf-tab" data-d="1" onclick="spSet('d',1)">اليوم</button>
+          <button class="pf-tab" data-d="7" onclick="spSet('d',7)">7 أيام</button>
+          <button class="pf-tab on" data-d="30" onclick="spSet('d',30)">30 يوم</button>
+          <button class="pf-tab" data-d="365" onclick="spSet('d',365)">سنة</button>
+          <select class="sel" id="spStrat" style="width:auto" onchange="spDraw()"><option value="">كل المؤشرات</option></select>
+          <select class="sel" id="spSt" style="width:auto" onchange="spDraw()"><option value="">كل الحالات</option><option value="target">🎯 ربح</option><option value="stopped">🛑 خسارة</option><option value="open">⏳ مفتوحة</option></select>
+        </div>
+      </div>
+      <div class="hint">نتيجة المؤشر نفسه من سعر الإشارة لحد الخروج (تنبيه EXIT أو الهدف أو الوقف) — سواء البوت اشترى أو لأ. "أعلى صعود" = أعلى سعر وصله السهم بعد الإشارة.</div>
+      <h3 class="h3">ملخص كل مؤشر</h3>
+      <div class="tw"><table class="pf-tbl"><thead><tr><th>المؤشر</th><th>إشارات</th><th>مقفولة</th><th>ربح / خسارة</th><th>نسبة النجاح</th><th>متوسط الصفقة</th><th>مجموع %</th><th>متوسط أعلى صعود</th><th>اتنفذت في المحفظة</th><th>متوسط المحفظة</th></tr></thead><tbody id="spSum"></tbody></table></div>
+      <h3 class="h3">كل الإشارات <span class="hint" id="spCnt"></span></h3>
+      <div class="tw" style="max-height:520px;overflow-y:auto"><table class="pf-tbl"><thead><tr><th>التاريخ</th><th>السهم</th><th>المؤشر</th><th>دخول</th><th>خروج</th><th>الحالة</th><th>% المؤشر</th><th>أعلى صعود</th><th>المحفظة</th><th>% المحفظة</th></tr></thead><tbody id="spRows"></tbody></table></div>
+    </div>
+    <iframe class="subpg" id="fr-rep" data-src="/reports.html?embed=1" title="التقارير"></iframe>
     <div class="card">
       <div class="row-h">
         <h2>📊 سجل الأوامر والتحليلات</h2>
@@ -1083,8 +1110,11 @@ setInterval(chTick, 3000);
 async function chRefresh(){ const b=$('tb-refresh'); b.disabled=true; b.textContent='⏳';
   try{ await loadPositions(); await loadChart(false); } finally{ b.disabled=false; b.textContent='🔄 تحديث'; } }
 
-function mtab(p){ document.querySelectorAll('.mt').forEach(b=>b.classList.toggle('on',b.dataset.p===p)); document.querySelectorAll('.pane').forEach(x=>x.classList.toggle('on',x.id==='p-'+p)); try{localStorage.setItem('bot_tab',p);}catch(_){} if(p==='trade'&&chart) chart.applyOptions({width:$('chBox').clientWidth}); }
-try{ const t=localStorage.getItem('bot_tab'); if(t&&document.getElementById('p-'+t)) mtab(t); }catch(_){}
+// صفحات فرعية (الداشبورد / التقارير) جوه الصفحة: بتتحمل أول مرة تفتح التبويب وطولها بيتظبط لوحده
+function subpg(p){ const f=document.querySelector('#p-'+p+' .subpg'); if(f&&!f.src) f.src=f.dataset.src; }
+setInterval(()=>{ document.querySelectorAll('.pane.on .subpg').forEach(f=>{ try{ const h=f.contentDocument.documentElement.scrollHeight; if(h&&Math.abs(h-f.offsetHeight)>4) f.style.height=h+'px'; }catch(_){} }); },700);
+function mtab(p){ document.body.classList.toggle('on-dash',p==='dash'); subpg(p); document.querySelectorAll('.mt').forEach(b=>b.classList.toggle('on',b.dataset.p===p)); document.querySelectorAll('.pane').forEach(x=>x.classList.toggle('on',x.id==='p-'+p)); try{localStorage.setItem('bot_tab',p);}catch(_){} if(p==='trade'&&chart) chart.applyOptions({width:$('chBox').clientWidth}); }
+try{ const t=localStorage.getItem('bot_tab'); mtab(t&&document.getElementById('p-'+t)?t:'dash'); }catch(_){ mtab('dash'); }
 function toggleLive(el){
   if(el.checked && !confirm('هتشغّل التنفيذ الحقيقي بفلوس فعلية على سهم. متأكد؟')){ el.checked=false; return; }
   post({dryRun:!el.checked}, el.checked?'🟢 التنفيذ الحقيقي اشتغل':'🧪 وضع التجربة');
@@ -1294,6 +1324,61 @@ async function dragEnd(){ if(!drag) return; const k=drag; drag=null; chart.apply
 (function(){ const b=$('chBox'); b.addEventListener('mousedown',dragStart,true); b.addEventListener('touchstart',dragStart,{capture:true,passive:false});
   window.addEventListener('mousemove',dragMove,true); window.addEventListener('touchmove',dragMove,{capture:true,passive:false});
   window.addEventListener('mouseup',dragEnd,true); window.addEventListener('touchend',dragEnd,true); })();
+</script>
+<script>
+// ===== 📡 أداء المؤشرات =====
+let SP = [], SPD = 30;
+const spE = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const spP = (v) => v == null || !isFinite(v) ? '—' : (v >= 1 ? (+v).toFixed(2) : (+v).toFixed(4));
+const spPc = (v) => v == null || !isFinite(v) ? '<span style="color:var(--muted2)">—</span>' : '<b style="color:' + (v > 0 ? 'var(--green)' : v < 0 ? 'var(--red)' : 'var(--muted2)') + '">' + (v > 0 ? '+' : '') + v.toFixed(1) + '%</b>';
+const spAvg = (a) => a.length ? a.reduce((x, y) => x + y, 0) / a.length : null;
+function spPct(x) { const out = x.status === 'open' ? x.currentPrice : x.closePrice; return out && x.price ? (out / x.price - 1) * 100 : null; }
+function spPeak(x) { const pk = Math.max(x.peak || 0, x.status !== 'open' ? x.closePrice || 0 : x.currentPrice || 0); return pk && x.price ? (pk / x.price - 1) * 100 : null; }
+function spPos(x) {   // نتيجة المحفظة
+  const p = x.pos, b = x.bot;
+  if (p && p.status === 'closed' && p.pct != null) return { t: 'اتباعت' + (p.reason ? ' · ' + spE(p.reason) : ''), v: +p.pct };
+  if (p && ['open', 'closing', 'selling'].includes(p.status)) return { t: '<span style="color:var(--gold)">مفتوحة</span>', v: p.entry && x.currentPrice ? (x.currentPrice / p.entry - 1) * 100 : null };
+  if (p && p.status === 'pending') return { t: 'أمر مستني', v: null };
+  if (p && p.status === 'unfilled') return { t: 'ما اتنفذش', v: null };
+  if (b && b.status === 'sent') return { t: 'اتبعتت', v: null };
+  if (b) return { t: '<span style="color:var(--muted2)" title="' + spE(b.why) + '">ما اتشرتش · ' + spE(String(b.why || b.status).slice(0, 40)) + '</span>', v: null };
+  return { t: '<span style="color:var(--muted2)">—</span>', v: null };
+}
+function spSet(k, v) { SPD = v; document.querySelectorAll('#spCard [data-d]').forEach((b) => b.classList.toggle('on', +b.dataset.d === v)); spLoad(); }
+async function spLoad() {
+  try { const r = await fetch('/api/bot/signal-perf?days=' + SPD, { headers: H }); if (!r.ok) throw 0; SP = await r.json(); }
+  catch (_) { $('spRows').innerHTML = '<tr><td colspan="10" class="hint">تعذّر التحميل — اتأكد إن server.js الجديد اترفع</td></tr>'; return; }
+  const sel = $('spStrat'), cur = sel.value, ss = [...new Set(SP.map((x) => x.strategy || '—'))].sort();
+  sel.innerHTML = '<option value="">كل المؤشرات</option>' + ss.map((x) => '<option' + (x === cur ? ' selected' : '') + '>' + spE(x) + '</option>').join('');
+  spDraw();
+}
+function spDraw() {
+  const fs = $('spStrat').value, fst = $('spSt').value;
+  const list = SP.filter((x) => (!fs || (x.strategy || '—') === fs) && (!fst || x.status === fst));
+  // الملخص لكل مؤشر (بيتأثر بفلتر المؤشر بس، مش الحالة)
+  const g = {};
+  SP.filter((x) => !fs || (x.strategy || '—') === fs).forEach((x) => { (g[x.strategy || '—'] = g[x.strategy || '—'] || []).push(x); });
+  $('spSum').innerHTML = Object.entries(g).sort((a, b) => b[1].length - a[1].length).map(([k, a]) => {
+    const cl = a.filter((x) => x.status !== 'open'), pc = cl.map(spPct).filter((v) => v != null);
+    const w = cl.filter((x) => (spPct(x) || 0) > 0).length, l = cl.length - w;
+    const pk = a.map(spPeak).filter((v) => v != null);
+    const ex = a.filter((x) => x.pos && x.pos.status === 'closed' && x.pos.pct != null).map((x) => +x.pos.pct);
+    const execd = a.filter((x) => x.pos && !['rejected', 'unfilled'].includes(x.pos.status)).length;
+    return '<tr><td><b>' + spE(k) + '</b></td><td>' + a.length + '</td><td>' + cl.length + '</td><td><span style="color:var(--green)">' + w + '</span> / <span style="color:var(--red)">' + l + '</span></td>' +
+      '<td>' + (cl.length ? Math.round(w / cl.length * 100) + '%' : '—') + '</td><td>' + spPc(spAvg(pc)) + '</td><td>' + spPc(pc.length ? pc.reduce((x, y) => x + y, 0) : null) + '</td>' +
+      '<td>' + spPc(spAvg(pk)) + '</td><td>' + execd + '</td><td>' + spPc(spAvg(ex)) + '</td></tr>';
+  }).join('') || '<tr><td colspan="10" class="hint">مفيش إشارات في الفترة دي</td></tr>';
+  $('spCnt').textContent = '(' + list.length + ')';
+  $('spRows').innerHTML = list.map((x) => {
+    const st = x.status === 'target' ? '<span style="color:var(--green)">🎯 ربح</span>' : x.status === 'stopped' ? '<span style="color:var(--red)">🛑 ' + ((spPct(x) || 0) >= 0 ? 'خروج' : 'وقف') + '</span>' : '<span style="color:var(--gold)">⏳ مفتوحة</span>';
+    const ps = spPos(x), d = new Date(x.receivedAt);
+    return '<tr><td>' + d.toLocaleDateString('en-CA') + ' ' + d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) + '</td><td><b>' + spE(x.symbol) + '</b></td><td>' + spE(x.strategy) + '</td>' +
+      '<td>' + spP(x.price) + '</td><td>' + (x.status === 'open' ? '<span style="color:var(--muted2)">' + spP(x.currentPrice) + ' الآن</span>' : spP(x.closePrice)) + '</td><td>' + st + '</td>' +
+      '<td>' + spPc(spPct(x)) + '</td><td>' + spPc(spPeak(x)) + '</td><td>' + ps.t + '</td><td>' + spPc(ps.v) + '</td></tr>';
+  }).join('') || '<tr><td colspan="10" class="hint">مفيش إشارات</td></tr>';
+}
+spLoad();
+setInterval(() => { if (!document.hidden && $('p-an').classList.contains('on')) spLoad(); }, 60000);
 </script>
 </body>
 </html>

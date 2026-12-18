@@ -5,9 +5,8 @@
   var isAdmin = role === 'admin';
   var LINKS = [
     { href: '/', icon: '📡', label: 'الإشارات', match: ['/', '/index.html'], user: true },
-    { href: '/reports.html', icon: '📈', label: 'الأداء والتقارير', match: ['/reports', '/reports.html'] },
-    { href: '/dashboard.html', icon: '📊', label: 'الداشبورد', match: ['/dashboard', '/dashboard.html'], admin: true },
-    { href: '/bot', icon: '🤖', label: 'التداول الآلي', match: ['/bot', '/bot.html'], admin: true },
+    { href: '/reports.html', icon: '📈', label: 'الأداء والتقارير', match: ['/reports', '/reports.html'], user: true },
+    { href: '/bot', icon: '🤖', label: 'التداول', match: ['/bot', '/bot.html'], admin: true },
     { href: '/admin', icon: '👥', label: 'المشتركين', match: ['/admin', '/admin.html'], admin: true },
     { href: '/settings.html', icon: '⚙️', label: 'حسابي', match: ['/settings', '/settings.html'] }
   ];
@@ -23,6 +22,7 @@
     '@media(max-width:600px){.mm-nav a{padding:6px 10px;font-size:12px}}';
 
   function build() {
+    if (window.top !== window) return;   // جوه تبويب في صفحة التداول: الشريط موجود فوق أصلاً
     if (document.querySelector('.mm-nav')) return;
     var st = document.createElement('style'); st.textContent = css; document.head.appendChild(st);
     var path = location.pathname.replace(/\/+$/, '') || '/';
