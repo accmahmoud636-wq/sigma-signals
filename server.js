@@ -118,6 +118,7 @@ const SignalSchema = new mongoose.Schema({
   strategy:       { type: String, default: 'TradingView' },
   status:         { type: String, default: 'open', enum: ['open','target','stopped'] },
   closePrice:     Number,
+  peak:           Number,     // أعلى سعر وصله السهم بعد الإشارة (لقياس أداء المؤشر)
   closedAt:       Date,
   receivedAt:     { type: Date, default: Date.now },
   sentiment:      { type: Number,  default: null },
@@ -683,6 +684,7 @@ async function updateCurrentPrices() {
       const update = { currentPrice: price, priceSession: session };
 
       if (signal.action === 'BUY') {
+        if (!(signal.peak >= price)) update.peak = price;
         if (signal.tp && price >= signal.tp) {
           Object.assign(update, { status:'target', closePrice:price, closedAt:new Date() });
           console.log(`🎯 هدف! ${signal.symbol} @ $${price}`);
@@ -1711,6 +1713,26 @@ app.get('/api/bot/trades', auth, adminOnly, async (req, res) => {
       });
     } catch (_) {}
     res.json(list);
+  } catch(e) { res.status(500).json({ error: e.message }); }
+});
+
+// أداء المؤشرات: كل إشارة شراء ونتيجتها عند المؤشر (هدف / وقف / خروج) + نتيجتها في المحفظة لو اتنفذت
+app.get('/api/bot/signal-perf', auth, adminOnly, async (req, res) => {
+  try {
+    const days = Math.min(3650, Math.max(1, parseInt(req.query.days) || 30));
+    const since = new Date(Date.now() - days * 864e5);
+    const sigs = await Signal.find({ action: 'BUY', receivedAt: { $gte: since } }).sort({ receivedAt: -1 }).limit(3000)
+      .select('symbol price tp sl strategy status closePrice closedAt receivedAt currentPrice peak tradeResult source').lean();
+    const pos = await mongoose.connection.collection('botpositions').find({ signalId: { $in: sigs.map((x) => x._id) } })
+      .project({ signalId: 1, status: 1, entry: 1, exitPrice: 1, pct: 1, pnl: 1, reason: 1, qty: 1, openedAt: 1 }).sort({ openedAt: 1 }).toArray();
+    const byId = {}; pos.forEach((p) => { byId[String(p.signalId)] = p; });
+    res.json(sigs.map((x) => {
+      const p = byId[String(x._id)], t = x.tradeResult || null;
+      return { _id: x._id, symbol: x.symbol, strategy: x.strategy, price: x.price, tp: x.tp, sl: x.sl, status: x.status,
+        closePrice: x.closePrice ?? null, closedAt: x.closedAt || null, receivedAt: x.receivedAt, currentPrice: x.currentPrice ?? null, peak: x.peak ?? null,
+        bot: t ? { status: t.status, why: t.error || t.reason || t.warn || '' } : null,
+        pos: p ? { status: p.status, entry: p.entry, exitPrice: p.exitPrice ?? null, pct: p.pct ?? null, pnl: p.pnl ?? null, reason: p.reason || '' } : null };
+    }));
   } catch(e) { res.status(500).json({ error: e.message }); }
 });
 
