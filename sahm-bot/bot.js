@@ -1563,8 +1563,15 @@ async function startLogin(phone, method) {
   await phoneIn.fill(phone);
   const m = await inFrames((f) => f.getByText(method === 'whatsapp' ? 'واتساب' : 'الرسائل النصية', { exact: true }), 3000);
   if (m) await m.click();
-  const send = await inFrames((f) => f.getByText('إرسال الرمز', { exact: true }), 5000);
-  if (!send) throw new Error('زرار "إرسال الرمز" مش ظاهر');
+  let send = await inFrames((f) => f.getByText('إرسال الرمز', { exact: true }), 5000);
+  if (!send) send = await inFrames((f) => f.getByRole('button', { name: /إرسال|ارسال|رمز التحقق|متابعة|التالي|Send|Continue|Next/i }).filter({ hasNotText: /تسجيل الخروج/ }), 6000);
+  if (!send) {
+    // سهم ممكن تكون لسه واقفة على خانة الرمز من محاولة قبل كده
+    const otpWait = await inFrames((f) => f.locator('input[autocomplete="one-time-code"], input[maxlength="6"], input[maxlength="1"]'), 2000);
+    if (otpWait) { await setLogin('awaiting_otp', '📩 سهم مستنية الرمز اللي وصلك — اكتبه في المنصة'); return; }
+    await pushShot('فشل الدخول: زرار إرسال الرمز مش ظاهر');
+    throw new Error('زرار "إرسال الرمز" مش ظاهر — دوس 📸 صفحة سهم تشوف الشاشة');
+  }
   // نسجّل ردود سيرفر سهم بعد الضغط عشان نعرف لو رفض الطلب
   const resp = [];
   const onResp = async (r) => {
@@ -1666,8 +1673,9 @@ async function applySession() {
     tg(doc.from === 'server' ? '✅ رجعت جلسة سهم المحفوظة — البوت مسجل دخول' : '✅ جلسة سهم اتنقلت من الكمبيوتر — البوت مسجل دخول على السيرفر');
     await setLogin('success', 'تم تسجيل الدخول (جلسة منقولة من الكمبيوتر)');
   } else {
-    log('⚠️ الجلسة المنقولة ما نفعتش — سجّل دخول تاني على الكمبيوتر وشغّل export-session', 'warn');
-    await setLogin('error', 'الجلسة المنقولة ما نفعتش — شغّل نقل الجلسة تاني');
+    log('⚠️ جلسة سهم المحفوظة انتهت — هنمسحها ونطلب رمز جديد', 'warn');
+    await mongoose.connection.collection('sahmsessions').deleteOne({ key: 'sahm', at: doc.at }).catch(() => {});
+    await setLogin('sending', '⏳ الجلسة القديمة انتهت — البوت بيطلب رمز جديد...');
   }
 }
 
@@ -1720,8 +1728,11 @@ async function checkCommands() {
   const cmd = s && s.command;
   if (!cmd || cmd.id === lastCmd) return;
   lastCmd = cmd.id;
-  // أمر قديم (من قبل إعادة التشغيل) ما ننفذوش تاني
-  if (cmd.at && Date.now() - new Date(cmd.at).getTime() > 2 * 60 * 1000) return;
+  // أمر قديم (من قبل إعادة التشغيل أو اتأخر ورا شغل تاني) ما ننفذوش — بس نقول للمنصة
+  if (cmd.at && Date.now() - new Date(cmd.at).getTime() > 2 * 60 * 1000) {
+    if (cmd.type === 'login' || cmd.type === 'otp') await setLogin('error', '⏱️ الطلب اتأخر على البوت — دوس اتصال تاني').catch(() => {});
+    return;
+  }
   try {
     if (cmd.type === 'login') await startLogin(s.sahmPhone, s.sahmMethod);
     else if (cmd.type === 'otp') await submitOtp(cmd.code);
@@ -1744,6 +1755,7 @@ async function checkCommands() {
       log(`🔍 الصفحة: ${page.url()} | العنوان: ${await page.title()} | النص: ${txt || '(فاضية)'}`, 'warn');
       await page.screenshot({ path: path.join(SHOTS, `${Date.now()}-login-fail.png`) });
     } catch (_) {}
+    await pushShot('فشل: ' + e.message.split('\n')[0].slice(0, 80));
     setLogin('error', 'فشل: ' + e.message.split('\n')[0].slice(0, 120));
   }
 }
