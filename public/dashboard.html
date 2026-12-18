@@ -1,0 +1,269 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MILLIONAIRE — الداشبورد</title>
+<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#0A0E13;--card:#121821;--card2:#0F151C;--line:#1E2733;--text:#E6EBF1;--muted:#8C99A8;--muted2:#AEB9C6;--gold:#E8B84A;--gold2:#F5D27E;--green:#4ADE80;--red:#F87171;--amber:#F59E0B;--ar:'Cairo',sans-serif;--bg2:#0D1017;--border:#1E2733;--border2:#2A3544}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font-family:var(--ar)}
+a{color:var(--gold)}a:hover{color:var(--gold2)}
+.num{font-family:'JetBrains Mono',monospace;direction:ltr;unicode-bidi:isolate}
+.wrap{max-width:1360px;margin:0 auto;padding:24px 20px 48px;display:flex;flex-direction:column;gap:18px}
+.row{display:flex;flex-wrap:wrap;gap:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:20px;display:flex;flex-direction:column;gap:12px;min-width:0}
+.card h2{margin:0;font-size:18px;font-weight:700}
+.lbl{font-size:14px;color:var(--muted)}
+.sub{font-size:13px;color:var(--muted2)}
+.big{font-size:38px;font-weight:700}
+.mid{font-size:30px;font-weight:700}
+.pill{display:inline-flex;align-items:center;gap:8px;padding:8px 14px;border-radius:999px;background:#131A23;color:var(--muted2);font-size:14px}
+.dot{width:8px;height:8px;border-radius:50%;background:currentColor}
+.g{color:var(--green)}.r{color:var(--red)}.y{color:var(--gold)}.m{color:var(--muted)}
+.bar{flex:1;height:10px;background:var(--line);border-radius:6px;overflow:hidden}
+.bar i{display:block;height:100%;background:var(--amber);border-radius:6px}
+.rs{display:flex;align-items:center;gap:12px;font-size:14px}
+.rs .t{width:210px;flex:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fbox{flex:1 1 120px;background:var(--card2);border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:4px}
+.log{display:flex;flex-direction:column;font-size:14px;max-height:360px;overflow-y:auto}
+.log div{display:flex;gap:12px;padding:9px 0;border-bottom:1px solid var(--line)}
+.log div:last-child{border-bottom:0}
+.tbl{width:100%;border-collapse:separate;border-spacing:0;font-size:14px;min-width:760px}
+.tbl th,.tbl td{padding:11px 12px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+.tbl thead th{color:var(--muted);font-weight:600;font-size:12px;background:var(--card2)}
+.tbl tbody tr:last-child td{border-bottom:0}
+.btn{min-height:44px;padding:0 18px;border-radius:10px;border:1px solid var(--border2);background:#131A23;color:var(--text);font:600 14px var(--ar);display:inline-flex;align-items:center;text-decoration:none}
+.empty{color:var(--muted);font-size:14px;padding:12px 0}
+svg{display:block}
+</style>
+</head>
+<body>
+<script src="/nav.js" defer></script>
+<div class="wrap">
+
+<header class="row" style="align-items:center;justify-content:space-between">
+  <div style="display:flex;align-items:center;gap:14px">
+    <div style="width:44px;height:44px;border-radius:12px;background:var(--gold);color:#0A0E13;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:22px">M</div>
+    <div><div style="font-size:22px;font-weight:800;letter-spacing:1px">MILLIONAIRE</div><div class="lbl" id="upd">بيحمّل…</div></div>
+  </div>
+  <div class="row" style="align-items:center;gap:10px">
+    <span class="pill" id="botSt"><span class="dot"></span>…</span>
+    <span class="pill">آخر إشارة: <span class="num" id="lastSig">—</span></span>
+    <a class="btn" href="/bot">التحكم في البوت</a>
+  </div>
+</header>
+
+<section class="row">
+  <div class="card" style="flex:2 1 300px">
+    <span class="lbl">القوة الشرائية</span>
+    <span class="big num" id="bp">—</span>
+    <span class="sub" id="pnl">—</span>
+  </div>
+  <div class="card" style="flex:1 1 160px"><span class="lbl">صفقات النهارده</span><span class="mid num" id="tt">—</span><span class="sub" id="tw">—</span></div>
+  <div class="card" style="flex:1 1 160px"><span class="lbl">نسبة الكسب (30 يوم)</span><span class="mid num y" id="wr">—</span><span class="sub" id="wr2">—</span></div>
+  <div class="card" style="flex:1 1 160px"><span class="lbl">مفتوحة الآن</span><span class="mid num" id="op">—</span><span class="sub" id="res">—</span></div>
+</section>
+
+<section class="row">
+  <div class="card" style="flex:3 1 420px">
+    <div style="display:flex;justify-content:space-between;align-items:baseline"><h2>قمع الإشارات النهارده</h2><span class="lbl">من TradingView للتنفيذ</span></div>
+    <div class="row" style="gap:10px">
+      <div class="fbox"><span class="lbl">وصلت (شراء)</span><span class="mid num" id="f1">—</span></div>
+      <div class="fbox"><span class="lbl">اتبعتت لسهم</span><span class="mid num" id="f2">—</span></div>
+      <div class="fbox" style="background:#2A2210"><span class="lbl" style="color:var(--gold2)">اتنفذت</span><span class="mid num y" id="f3">—</span></div>
+    </div>
+    <span class="sub" style="font-weight:600" id="rjT">أسباب الرفض</span>
+    <div id="rj" style="display:flex;flex-direction:column;gap:10px"></div>
+  </div>
+  <div class="card" style="flex:2 1 320px">
+    <h2>آخر إشارة</h2>
+    <div id="ls" class="empty">—</div>
+  </div>
+</section>
+
+<section class="row">
+  <div class="card" style="flex:3 1 420px">
+    <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px">
+      <h2>الصفقة المفتوحة: <span class="num" id="pSym">—</span></h2>
+      <span class="num" style="font-size:22px;font-weight:700" id="pPct"></span>
+    </div>
+    <div class="row sub" style="gap:18px" id="pInfo"></div>
+    <div id="pTabs" class="row" style="gap:8px"></div>
+    <svg id="ch" viewBox="0 0 600 180" style="width:100%;height:180px" role="img" aria-label="شارت الصفقة المفتوحة"></svg>
+    <div class="row lbl" style="gap:18px;font-size:13px"><span>— — الدخول</span><span class="r">— الوقف</span><span class="g">— الهدف</span></div>
+  </div>
+  <div class="card" style="flex:2 1 320px">
+    <h2>السجل المباشر</h2>
+    <div class="log" id="log"></div>
+  </div>
+</section>
+
+<section class="card">
+  <div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:8px"><h2>صفقات النهارده</h2><a href="/reports.html">كل الصفقات</a></div>
+  <div style="overflow-x:auto">
+    <table class="tbl">
+      <thead><tr><th>الوقت</th><th>السهم</th><th>الاستراتيجية</th><th>دخول</th><th>خروج</th><th>الحركة</th><th>الربح $</th><th>سبب الخروج</th></tr></thead>
+      <tbody id="tb"></tbody>
+    </table>
+  </div>
+</section>
+
+</div>
+<script>
+const token = localStorage.getItem('mm_token');
+if (!token) location.href = '/login.html';
+const H = { 'x-auth-token': token };
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const NY = (d) => new Date(d).toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+const today = () => NY(Date.now());
+const tm = (d) => d ? new Date(d).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : '—';
+const px = (v) => v == null || !isFinite(+v) ? '—' : (+v >= 1 ? (+v).toFixed(2) : (+v).toFixed(4));
+const money = (v) => v == null || !isFinite(+v) ? '—' : (v < 0 ? '−$' : '$') + Math.abs(+v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const pct = (v) => v == null || !isFinite(+v) ? '—' : (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(+v).toFixed(1) + '%';
+const cls = (v) => v > 0 ? 'g' : v < 0 ? 'r' : 'm';
+
+async function J(u) {
+  const r = await fetch(u, { headers: H });
+  if (r.status === 401) { localStorage.clear(); location.href = '/login.html'; throw 0; }
+  if (r.status === 403) { document.body.innerHTML = '<p style="padding:40px;text-align:center">الصفحة دي للأدمن بس</p>'; throw 0; }
+  return r.json();
+}
+
+// أسباب الرفض: نشيل الأرقام والرموز عشان الأسباب المتشابهة تتجمع مع بعض
+function reasonKey(s) {
+  s = String(s || 'سبب غير معروف').replace(/\$?\d+(\.\d+)?%?/g, '').replace(/[A-Z]{2,6}\b/g, '').replace(/[—\-:|()\[\]]+/g, ' ').replace(/\s+/g, ' ').trim();
+  return s.length > 60 ? s.slice(0, 60) + '…' : (s || 'سبب غير معروف');
+}
+
+let POS = [], PSEL = 0;
+
+async function load() {
+  const [st, stats, sigs, ex, pos, logs] = await Promise.all([
+    J('/api/bot/settings').catch(() => ({})), J('/api/bot/stats').catch(() => ({})),
+    J('/api/signals?limit=500').catch(() => []), J('/api/bot/executed').catch(() => []),
+    J('/api/bot/positions').catch(() => []), J('/api/bot/logs').catch(() => [])
+  ]);
+
+  // حالة البوت
+  const age = st.heartbeat ? (Date.now() - new Date(st.heartbeat)) / 1000 : 1e9;
+  const b = $('botSt');
+  if (st.paused) { b.style.color = 'var(--gold)'; b.innerHTML = '<span class="dot"></span>البوت متوقف مؤقتًا'; }
+  else if (age < 180) { b.style.color = 'var(--green)'; b.innerHTML = '<span class="dot"></span>البوت شغال'; }
+  else { b.style.color = 'var(--red)'; b.innerHTML = '<span class="dot"></span>البوت مش بيرد' + (st.heartbeat ? ' (من ' + Math.round(age / 60) + ' د)' : ''); }
+
+  // الأرقام الكبيرة
+  $('bp').textContent = money(stats.buyingPower);
+  const p = stats.pnlToday;
+  $('pnl').innerHTML = p == null ? '—' : '<span class="' + cls(p) + '">' + (p >= 0 ? '+' : '') + esc(money(p)) + '</span> النهارده' + (stats.pnlSource === 'sahm' ? ' (من سهم)' : ' (من صفقات البوت)');
+  const td = ex.filter((t) => t.openedAt && NY(t.openedAt) === today());
+  const tdClosed = td.filter((t) => t.status !== 'open');
+  $('tt').textContent = stats.todayTrades ?? td.length;
+  $('tw').textContent = tdClosed.filter((t) => t.pnl > 0).length + ' كسبانة · ' + tdClosed.filter((t) => t.pnl <= 0).length + ' خسرانة';
+  const since = Date.now() - 30 * 864e5;
+  const c30 = ex.filter((t) => t.status !== 'open' && t.closedAt && new Date(t.closedAt) >= since);
+  const w30 = c30.filter((t) => t.pnl > 0).length;
+  $('wr').textContent = c30.length ? Math.round(w30 / c30.length * 100) + '%' : '—';
+  $('wr2').textContent = c30.length + ' صفقة مقفولة · صافي ' + money(c30.reduce((a, t) => a + (t.pnl || 0), 0));
+  $('op').textContent = pos.length;
+  $('res').textContent = 'محجوز ' + money(stats.reserved);
+
+  // القمع
+  const buys = sigs.filter((s) => s.action !== 'EXIT' && s.action !== 'SELL' && NY(s.receivedAt) === today());
+  const sent = buys.filter((s) => s.tradeResult && s.tradeResult.status === 'sent');
+  $('f1').textContent = buys.length;
+  $('f2').textContent = sent.length;
+  $('f3').textContent = td.length;
+  $('lastSig').textContent = sigs[0] ? tm(sigs[0].receivedAt) : '—';
+  const rej = {};
+  buys.forEach((s) => {
+    const t = s.tradeResult;
+    if (!t) { rej['لسه البوت ما شافهاش'] = (rej['لسه البوت ما شافهاش'] || 0) + 1; return; }
+    if (t.status === 'sent') return;
+    const k = reasonKey(t.error || t.reason || t.status);
+    rej[k] = (rej[k] || 0) + 1;
+  });
+  const rl = Object.entries(rej).sort((a, b) => b[1] - a[1]).slice(0, 6);
+  const tot = rl.reduce((a, x) => a + x[1], 0);
+  $('rjT').textContent = 'أسباب الرفض (' + tot + ')';
+  $('rj').innerHTML = rl.length ? rl.map(([k, n]) =>
+    '<div class="rs"><span class="t" title="' + esc(k) + '">' + esc(k) + '</span><div class="bar"><i style="width:' + Math.round(n / tot * 100) + '%"></i></div><span class="num" style="width:36px;flex:none">' + n + '</span></div>').join('')
+    : '<div class="empty">مفيش رفض النهارده</div>';
+
+  // آخر إشارة
+  const s0 = sigs.find((s) => s.action !== 'EXIT');
+  if (s0) {
+    const t = s0.tradeResult;
+    const res = !t ? '<span class="m">لسه</span>' : t.status === 'sent' ? '<span class="g">اتبعتت لسهم</span>' : '<span class="r">' + esc(reasonKey(t.error || t.reason || t.status)) + '</span>';
+    $('ls').className = '';
+    $('ls').innerHTML =
+      '<div style="display:flex;align-items:baseline;gap:10px"><span class="num" style="font-size:34px;font-weight:700">' + esc(s0.symbol) + '</span><span class="sub">' + esc(s0.strategy || '') + '</span></div>' +
+      '<div class="row sub" style="gap:16px"><span>السعر <span class="num" style="color:var(--text)">' + px(s0.price) + '</span></span><span>الهدف <span class="num g">' + px(s0.tp) + '</span></span><span>الوقف <span class="num r">' + px(s0.sl) + '</span></span></div>' +
+      '<div class="sub">وصلت <span class="num">' + tm(s0.receivedAt) + '</span> · النتيجة: ' + res + '</div>' +
+      '<div class="lbl" style="font-size:12px">درجة الإشارة من 100 هتظهر هنا لما نضيفها للسيرفر.</div>';
+  }
+
+  // الصفقات المفتوحة
+  POS = pos; if (PSEL >= POS.length) PSEL = 0;
+  $('pTabs').innerHTML = POS.length > 1 ? POS.map((x, i) => '<button class="btn" style="min-height:36px;padding:0 12px' + (i === PSEL ? ';border-color:var(--gold);color:var(--gold)' : '') + '" onclick="PSEL=' + i + ';drawPos()">' + esc(x.symbol) + '</button>').join('') : '';
+  drawPos();
+
+  // السجل
+  $('log').innerHTML = logs.length ? logs.slice(0, 40).map((l) => {
+    const c = l.level === 'error' ? 'r' : l.level === 'warn' ? 'y' : '';
+    return '<div><span class="num m" style="flex:none">' + tm(l.at) + '</span><span class="' + c + '">' + esc(String(l.msg || '').replace(/<[^>]+>/g, '')) + '</span></div>';
+  }).join('') : '<div class="empty">مفيش سجل</div>';
+
+  // جدول اليوم
+  $('tb').innerHTML = td.length ? td.map((t) => {
+    const open = t.status === 'open';
+    const mv = open ? null : t.pct;
+    return '<tr><td class="num">' + tm(t.openedAt) + '</td><td class="num" style="font-weight:700">' + esc(t.symbol) + '</td><td>' + esc(t.strategy) + '</td><td class="num">' + px(t.price) + '</td>' +
+      '<td class="' + (open ? 'm' : 'num') + '">' + (open ? 'مفتوحة' : px(t.exitPrice)) + '</td>' +
+      '<td class="num ' + cls(mv) + '">' + (open ? '—' : pct(mv)) + '</td><td class="num ' + cls(t.pnl) + '">' + (open ? '—' : money(t.pnl)) + '</td>' +
+      '<td>' + (open ? '<span class="m">—</span>' : esc(t.reason || (t.pnl > 0 ? 'هدف' : 'وقف'))) + '</td></tr>';
+  }).join('') : '<tr><td colspan="8" class="empty">مفيش صفقات النهارده</td></tr>';
+
+  $('upd').textContent = 'آخر تحديث ' + new Date().toLocaleTimeString('en-GB');
+}
+
+async function drawPos() {
+  const svg = $('ch');
+  document.querySelectorAll('#pTabs .btn').forEach((b, i) => { b.style.borderColor = i === PSEL ? 'var(--gold)' : ''; b.style.color = i === PSEL ? 'var(--gold)' : ''; });
+  const p = POS[PSEL];
+  if (!p) { $('pSym').textContent = '—'; $('pPct').textContent = ''; $('pInfo').innerHTML = '<span>مفيش صفقة مفتوحة دلوقتي</span>'; svg.innerHTML = ''; return; }
+  $('pSym').textContent = p.symbol;
+  let cs = [];
+  try { cs = (await J('/api/bot/candles?symbol=' + encodeURIComponent(p.symbol) + '&interval=1m')).candles || []; } catch (_) {}
+  const from = new Date(p.filledAt || p.openedAt).getTime() / 1000 - 30 * 60;
+  cs = cs.filter((c) => c.time >= from);
+  const last = cs.length ? cs[cs.length - 1].close : (p.lastPrice || p.entry);
+  const ch = (last / p.entry - 1) * 100;
+  $('pPct').className = 'num ' + cls(ch); $('pPct').textContent = pct(ch);
+  $('pInfo').innerHTML = '<span>دخول <span class="num" style="color:var(--text)">' + px(p.entry) + '</span></span><span>الحالي <span class="num" style="color:var(--text)">' + px(last) + '</span></span>' +
+    '<span>الوقف <span class="num r">' + px(p.sl) + '</span></span><span>الهدف <span class="num g">' + px(p.tp) + '</span></span><span>الكمية <span class="num">' + esc(p.qty) + '</span></span>';
+  if (cs.length < 2) { svg.innerHTML = '<rect width="600" height="180" rx="10" fill="#0F151C"/><text x="300" y="95" fill="#8C99A8" font-size="14" text-anchor="middle">مفيش شموع متاحة</text>'; return; }
+  const tpShow = p.tp && p.tp < p.entry * 1.6 ? p.tp : null;   // الهدف البعيد (تريلنج) ما نرسموش عشان ما يضغطش الشارت
+  const vals = cs.flatMap((c) => [c.high, c.low]).concat([p.entry, p.sl].filter(Boolean), tpShow ? [tpShow] : []);
+  const lo = Math.min(...vals), hi = Math.max(...vals), pad = (hi - lo) * 0.08 || 0.01;
+  const Y = (v) => 170 - (v - (lo - pad)) / ((hi + pad) - (lo - pad)) * 160;
+  const X = (i) => i / (cs.length - 1) * 600;
+  const pts = cs.map((c, i) => X(i).toFixed(1) + ',' + Y(c.close).toFixed(1)).join(' ');
+  const ei = Math.max(0, cs.findIndex((c) => c.time >= new Date(p.filledAt || p.openedAt).getTime() / 1000));
+  let h = '<rect width="600" height="180" rx="10" fill="#0F151C"/>';
+  if (last > p.entry) h += '<rect x="' + X(ei) + '" y="' + Y(last) + '" width="' + (600 - X(ei)) + '" height="' + (Y(p.entry) - Y(last)) + '" fill="#4ADE80" fill-opacity="0.08"/>';
+  h += '<line x1="0" x2="600" y1="' + Y(p.entry) + '" y2="' + Y(p.entry) + '" stroke="#8C99A8" stroke-dasharray="4 4"/>';
+  if (p.sl) h += '<line x1="0" x2="600" y1="' + Y(p.sl) + '" y2="' + Y(p.sl) + '" stroke="#F87171" stroke-width="1.5"/>';
+  if (tpShow) h += '<line x1="0" x2="600" y1="' + Y(tpShow) + '" y2="' + Y(tpShow) + '" stroke="#4ADE80" stroke-width="1.5"/>';
+  h += '<polyline fill="none" stroke="#E8B84A" stroke-width="2.5" points="' + pts + '"/>';
+  h += '<circle cx="' + X(ei) + '" cy="' + Y(p.entry) + '" r="5" fill="#E6EBF1"/><circle cx="600" cy="' + Y(last) + '" r="5" fill="#E8B84A"/>';
+  svg.innerHTML = h;
+}
+
+load().catch(() => {});
+setInterval(() => { if (!document.hidden) load().catch(() => {}); }, 15000);
+</script>
+</body>
+</html>

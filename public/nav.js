@@ -6,6 +6,7 @@
   var LINKS = [
     { href: '/', icon: '📡', label: 'الإشارات', match: ['/', '/index.html'], user: true },
     { href: '/reports.html', icon: '📈', label: 'الأداء والتقارير', match: ['/reports', '/reports.html'] },
+    { href: '/dashboard.html', icon: '📊', label: 'الداشبورد', match: ['/dashboard', '/dashboard.html'], admin: true },
     { href: '/bot', icon: '🤖', label: 'التداول الآلي', match: ['/bot', '/bot.html'], admin: true },
     { href: '/admin', icon: '👥', label: 'المشتركين', match: ['/admin', '/admin.html'], admin: true },
     { href: '/settings.html', icon: '⚙️', label: 'حسابي', match: ['/settings', '/settings.html'] }
