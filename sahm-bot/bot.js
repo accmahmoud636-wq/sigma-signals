@@ -1550,24 +1550,29 @@ async function pickSaudiCode() {
   }
 }
 
+let smsBlockedUntil = 0;   // سهم قالت "الطلبات متكررة" → ما نطلبش رمز تاني لحد الوقت ده
 async function startLogin(phone, method) {
   // ⚡ لو متصل أصلاً → "متصل" فوراً
   if (loggedIn && (await isLoggedIn())) { await Settings.updateOne({ key: 'sahm' }, { $set: { brokerLoggedIn: true } }); return setLogin('success', '✅ متصل بسهم'); }
   // ⚡ نجرّب الجلسة المحفوظة الأول (ثواني) قبل ما نطلب كود
   lastSession = null;
   const t = Date.now();
-  await applySession().catch(() => {});
-  for (let i = 0; i < 16 && lastAssetAt < t; i++) await sleep(500);
-  if (lastAssetAt >= t || (await page.getByText('تسجيل الخروج').count().catch(() => 0))) {
+  const applied = await applySession().catch(() => false);
+  if (applied) for (let i = 0; i < 16 && lastAssetAt < t; i++) await sleep(500);
+  if (applied && (lastAssetAt >= t || (await page.getByText('تسجيل الخروج').count().catch(() => 0)))) {
     loggedIn = true; await Settings.updateOne({ key: 'sahm' }, { $set: { brokerLoggedIn: true } });
     return setLogin('success', '✅ متصل بسهم (من غير كود)');
   }
   if (!phone) return setLogin('error', 'رقم الجوال مش محفوظ — اكتبه في المنصة');
+  if (Date.now() < smsBlockedUntil) {
+    const mins = Math.ceil((smsBlockedUntil - Date.now()) / 60000);
+    return setLogin('error', `⛔ سهم قافلة إرسال الرمز مؤقتاً (طلبات كتير) — استنى ${mins} دقيقة ودوس اتصال مرة واحدة بس`);
+  }
   const phoneIn = await openLoginModal();
   if (phoneIn === 'already') { loggedIn = true; return setLogin('success', 'مسجل دخول بالفعل'); }
   // مفتاح الدولة: سهم بتختاره حسب مكان السيرفر (فنلندا +358) — لازم نخليه السعودية +966
-  await pickSaudiCode();
-  await phoneIn.fill(phone);
+  const prepared = (await phoneIn.inputValue().catch(() => '')) === String(phone);
+  if (!prepared) { await pickSaudiCode(); await phoneIn.fill(phone); }
   const m = await inFrames((f) => f.getByText(method === 'whatsapp' ? 'واتساب' : 'الرسائل النصية', { exact: true }), 3000);
   if (m) await safeClick(m, 'اختيار ' + (method === 'whatsapp' ? 'واتساب' : 'الرسائل'));
   let send = await inFrames((f) => f.getByText('إرسال الرمز', { exact: true }), 5000);
@@ -1589,14 +1594,20 @@ async function startLogin(phone, method) {
     resp.push(`${r.status()} ${r.url().replace(/^https?:\/\//, '').slice(0, 70)} → ${body}`);
   };
   page.on('response', onResp);
+  await setLogin('sending', '📨 بنطلب الرمز من سهم...');
   await safeClick(send, 'زرار إرسال الرمز');
-  await sleep(6000);
+  for (let i = 0; i < 30 && !resp.some((x) => x.includes('auth-code/send')); i++) await sleep(200);
   page.off('response', onResp);
   // ردّ سهم على طلب الكود: لو رفضت نعرض السبب في المنصة بدل "اتبعت"
   const sendR = resp.find((x) => x.includes('auth-code/send'));
   if (sendR && !/"code"\s*:\s*"10000000"/.test(sendR)) {
     const msg = (sendR.match(/"msg"\s*:\s*"([^"]*)"/) || [])[1] || 'سهم رفضت إرسال الرمز';
     log('🔍 ' + sendR, 'warn');
+    if (/20320023|متكررة/.test(sendR)) {
+      smsBlockedUntil = Date.now() + 60 * 60 * 1000;
+      tg('⛔ سهم رفضت ترسل رمز الدخول: "الطلبات متكررة للغاية" — كل محاولة جديدة بتطوّل الحظر. استنى ساعة على الأقل ودوس اتصال مرة واحدة', 'warn');
+      return setLogin('error', '⛔ سهم قافلة إرسال الرمز مؤقتاً (طلبات كتير) — ما تدوسش اتصال ولا تطلب من موقع سهم، استنى ساعة وجرّب مرة واحدة');
+    }
     // سهم بترفض إرسال الكود للسيرفر، بس نافذة الدخول بتفضل مستنية كود —
     // فالكود اللي بتطلبه من موقع سهم في المتصفح بيشتغل هنا عادي
     return setLogin('awaiting_otp', 'افتح موقع سهم في المتصفح واطلب الرمز هناك، وبعدين اكتبه هنا واضغط تأكيد');
@@ -1616,6 +1627,22 @@ async function startLogin(phone, method) {
   tg('📩 سهم بعتت رمز التحقق — اكتبه في صفحة التداول الآلي في المنصة');
 }
 
+// تجهيز مسبق: نافذة الدخول مفتوحة والرقم ومفتاح +966 مكتوبين — "اتصال" بيدوس إرسال بس
+let loginBusy = false, prepAt = 0;
+async function prepLogin() {
+  if (loggedIn || loginBusy || working || Date.now() - prepAt < 5 * 60 * 1000) return;
+  prepAt = Date.now();
+  const s = await Settings.findOne({ key: 'sahm' }, { projection: { sahmPhone: 1, sahmMethod: 1 } });
+  if (!s || !s.sahmPhone) return;
+  const phoneIn = await openLoginModal().catch(() => null);
+  if (!phoneIn || phoneIn === 'already') return;
+  await pickSaudiCode().catch(() => {});
+  await phoneIn.fill(String(s.sahmPhone)).catch(() => {});
+  const m = await inFrames((f) => f.getByText(s.sahmMethod === 'whatsapp' ? 'واتساب' : 'الرسائل النصية', { exact: true }), 2000);
+  if (m) await m.click().catch(() => {});
+  log('⚡ نافذة دخول سهم جاهزة — "اتصال" هيبعت الرمز على طول');
+}
+
 async function submitOtp(code) {
   const otpIn = await inFrames((f) => f.getByPlaceholder('رمز التحقق'), 5000);
   if (!otpIn) return setLogin('error', 'نافذة الدخول اتقفلت — اضغط "دخول سهم" تاني');
@@ -1624,15 +1651,19 @@ async function submitOtp(code) {
     || await inFrames((f) => f.getByText(/التسجيل\s*\/\s*تسجيل الدخول/).last(), 3000);
   if (!sub) throw new Error('زرار تأكيد الدخول مش ظاهر');
   await safeClick(sub, 'زرار تأكيد الرمز');
-  for (let i = 0; i < 10; i++) {
-    await sleep(1500);
+  for (let i = 0; i < 30; i++) {
+    await sleep(500);
     if (await isLoggedIn()) {
-      await page.goto(URL_PORTFOLIO, { waitUntil: 'domcontentloaded' }).catch(() => {});
       loggedIn = true;
+      await Settings.updateOne({ key: 'sahm' }, { $set: { brokerLoggedIn: true } }).catch(() => {});
+      await setLogin('success', '✅ متصل بسهم');
       tg('✅ تم تسجيل الدخول في سهم من المنصة');
-      await ensureUSMarket().catch(() => {});
-      await saveSession().catch((e) => log('حفظ الجلسة: ' + e.message, 'warn'));
-      return setLogin('success', 'تم تسجيل الدخول في سهم');
+      enqueue(async () => {
+        await page.goto(URL_PORTFOLIO, { waitUntil: 'domcontentloaded' }).catch(() => {});
+        await ensureUSMarket().catch(() => {});
+        await saveSession().catch((e) => log('حفظ الجلسة: ' + e.message, 'warn'));
+      }, 2 * 60 * 1000, 'بعد الدخول');
+      return;
     }
     if (await page.locator('input[type=password]').locator('visible=true').count())
       return setLogin('error', 'سهم طالبة كلمة مرور — كمّلها في نافذة البوت على الجهاز');
@@ -1656,10 +1687,10 @@ async function saveSession() {
 }
 async function applySession() {
   const doc = await mongoose.connection.collection('sahmsessions').findOne({ key: 'sahm' });
-  if (!doc || !doc.state) return;
+  if (!doc || !doc.state) return false;
   const stamp = String(new Date(doc.at).getTime());
-  if (stamp === lastSession) return;
-  if (doc.from === 'server' && loggedIn && lastSession) { lastSession = stamp; return; } // دي نسختنا إحنا
+  if (stamp === lastSession) return false;
+  if (doc.from === 'server' && loggedIn && lastSession) { lastSession = stamp; return false; } // دي نسختنا إحنا
   lastSession = stamp;
   await ensureBrowser();
   const st = doc.state;
@@ -1679,11 +1710,13 @@ async function applySession() {
     await ensureUSMarket().catch(() => {});
     tg(doc.from === 'server' ? '✅ رجعت جلسة سهم المحفوظة — البوت مسجل دخول' : '✅ جلسة سهم اتنقلت من الكمبيوتر — البوت مسجل دخول على السيرفر');
     await setLogin('success', 'تم تسجيل الدخول (جلسة منقولة من الكمبيوتر)');
+    return true;
   } else {
     log('⚠️ جلسة سهم المحفوظة انتهت — هنمسحها ونطلب رمز جديد', 'warn');
     await mongoose.connection.collection('sahmsessions').deleteOne({ key: 'sahm', at: doc.at }).catch(() => {});
     await setLogin('sending', '⏳ الجلسة القديمة انتهت — البوت بيطلب رمز جديد...');
   }
+  return true;
 }
 
 // قطع الاتصال: تسجيل خروج من سهم + مسح الجلسة المحفوظة
@@ -1742,6 +1775,9 @@ async function checkCommands() {
     if (cmd.type === 'login' || cmd.type === 'otp') await setLogin('error', '⏱️ الطلب اتأخر على البوت — دوس اتصال تاني').catch(() => {});
     return;
   }
+  const isLogin = cmd.type === 'login' || cmd.type === 'otp';
+  if (isLogin && loginBusy) return;
+  if (isLogin) loginBusy = true;
   try {
     if (cmd.type === 'login') await startLogin(s.sahmPhone, s.sahmMethod);
     else if (cmd.type === 'otp') await submitOtp(cmd.code);
@@ -1766,7 +1802,7 @@ async function checkCommands() {
     } catch (_) {}
     await pushShot('فشل: ' + e.message.split('\n')[0].slice(0, 80));
     setLogin('error', 'فشل: ' + e.message.split('\n')[0].slice(0, 120));
-  }
+  } finally { if (isLogin) loginBusy = false; }
 }
 
 // ربح/خسارة اليوم التقديري من صفقات البوت المنفذة (بأسعار المنصة)
@@ -1945,7 +1981,15 @@ async function handle(sig, Signals) {
       const cmd = s && s.command;
       if (!cmd || cmd.id === lastCmd || cmd.id === fastCmdId) return;
       if (cmd.at && Date.now() - new Date(cmd.at).getTime() > 2 * 60 * 1000) return;
-      if (cmd.type === 'update') { fastCmdId = lastCmd = cmd.id; await selfUpdate(); }
+      if ((cmd.type === 'login' || cmd.type === 'otp') && !loginBusy && !working) {
+        fastCmdId = lastCmd = cmd.id; loginBusy = true;
+        try {
+          const s2 = await Settings.findOne({ key: 'sahm' }, { projection: { sahmPhone: 1, sahmMethod: 1 } });
+          if (cmd.type === 'login') await startLogin(s2.sahmPhone, s2.sahmMethod); else await submitOtp(cmd.code);
+        } catch (e) { log('تسجيل الدخول: ' + e.message, 'error'); await setLogin('error', e.message).catch(() => {}); }
+        finally { loginBusy = false; }
+      }
+      else if (cmd.type === 'update') { fastCmdId = lastCmd = cmd.id; await selfUpdate(); }
       else if (cmd.type === 'logout') { fastCmdId = lastCmd = cmd.id; await logoutSahm(); }
     } catch (e) { log('fast command: ' + e.message, 'warn'); }
   }, 1000);
@@ -2001,16 +2045,18 @@ async function handle(sig, Signals) {
 
   // ===== إبقاء الجلسة حية =====
   // كل 4 دقايق (لو مفيش أمر شغال): ريفرش لصفحة المحافظ = نشاط على الحساب، فالجلسة ما تقفلش من الخمول
-  let sessionStart = Date.now();
+  let sessionStart = Date.now(), sessionEndNotified = false;
   setInterval(async () => {
-    if (working) return;
+    if (working || loginBusy) return;
+    if (!loggedIn) { await prepLogin().catch(() => {}); return; }
     try {
       await ensureBrowser();
       // لو التذكرة مفتوحة ما نعملش ريفرش (التحديث الدوري كل دقيقة كفاية كنشاط للجلسة)
       // ريفرش كل دورة عشان الرصيد والأسهم يتحدثوا في المنصة، وبعده نرجّع التذكرة جاهزة للإشارة الجاية
       await refreshPortfolio();
       const ok = await ensureLoggedIn();
-      if (ok && !loggedIn) { sessionStart = Date.now(); tg('✅ رجع تسجيل الدخول في سهم'); }
+      if (ok && !loggedIn) { sessionStart = Date.now(); sessionEndNotified = false; tg('✅ رجع تسجيل الدخول في سهم'); }
+      if (ok) sessionEndNotified = false;
       if (ok) await ensureUSMarket().catch(() => {});
       await pushShot('تحديث دوري');
       if (ok) await saveSession().catch(() => {});
@@ -2024,10 +2070,12 @@ async function handle(sig, Signals) {
       }
       if (really) {
         const hrs = ((Date.now() - sessionStart) / 3600000).toFixed(1);
-        tg(`🔐 جلسة سهم انتهت بعد ${hrs} ساعة — هيوصلك رمز تحقق، اكتبه في صفحة التداول الآلي في المنصة`, 'warn');
-        // نبدأ تسجيل الدخول تلقائياً بالرقم المحفوظ
-        await Settings.updateOne({ key: 'sahm', sahmPhone: { $nin: ['', null] } },
-          { $set: { command: { id: Date.now().toString(36), type: 'login', at: new Date() }, loginState: 'sending', loginMsg: 'الجلسة انتهت — جاري طلب رمز جديد' } });
+        // ما نطلبش رمز تلقائي: الرمز بيوصل وانت مش فاضي فبيضيع، وكل طلب زيادة بيخلي سهم تحظر الإرسال
+        if (!sessionEndNotified) {
+          sessionEndNotified = true;
+          tg(`🔐 جلسة سهم انتهت بعد ${hrs} ساعة — لما تكون فاضي ادخل صفحة التداول ودوس "اتصال" مرة واحدة، والرمز هيوصلك`, 'warn');
+          await Settings.updateOne({ key: 'sahm' }, { $set: { brokerLoggedIn: false, loginState: 'idle', loginMsg: '🔐 جلسة سهم انتهت — دوس "اتصال" لما تكون جاهز تكتب الرمز' } });
+        }
       }
       loggedIn = ok || (loggedIn && !really);
     } catch (e) { log('keep-alive: ' + e.message, 'warn'); }
