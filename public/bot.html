@@ -493,7 +493,7 @@ body.on-dash .kpis{display:none}
           <div id="otpBox" style="display:none">
             <label class="l">رمز التحقق</label>
             <div class="two">
-              <input class="inp" id="sOtp" type="text" inputmode="numeric" maxlength="8" placeholder="123456" style="letter-spacing:4px;text-align:center">
+              <input class="inp" id="sOtp" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="8" placeholder="123456" style="letter-spacing:4px;text-align:center" oninput="this.value=this.value.replace(/\D/g,'');if(this.value.length===6&&!this.dataset.sent){this.dataset.sent=1;sahmOtp();}">
               <button class="btn btn-green" onclick="sahmOtp()">✔ تأكيد</button>
             </div>
           </div>
@@ -583,7 +583,9 @@ function renderStatus(){
   bc.className = 'conn ' + (logged ? 'ok' : online ? 'warn' : 'bad');
   bc.textContent = logged ? '✅ سهم متصل' : online ? '⚠️ البوت شغال — محتاج تسجيل دخول سهم' : '⛔ البوت مش شغال على الجهاز';
   const st2 = S.loginState || 'idle';
-  $('otpBox').style.display = st2 === 'awaiting_otp' || st2 === 'verifying' ? 'block' : 'none';
+  const showOtp = st2 === 'awaiting_otp' || st2 === 'verifying';
+  if (showOtp && $('otpBox').style.display === 'none') setTimeout(() => { try { $('sOtp').focus(); } catch (_) {} }, 50);
+  $('otpBox').style.display = showOtp ? 'block' : 'none';
   const LM = {sending:'⏳ ', awaiting_otp:'📩 ', verifying:'⏳ ', success:'✅ ', error:'❌ '};
   $('loginMsg').textContent = S.loginMsg ? (LM[st2]||'') + S.loginMsg : '';
   $('loginMsg').style.color = st2==='error' ? 'var(--red)' : st2==='success' ? 'var(--green)' : 'var(--yellow)';
@@ -732,12 +734,13 @@ async function sahmLogout(){
   S = j; renderStatus(); toast('🔌 جاري قطع الاتصال...'); fastPoll();
 }
 async function sahmOtp(){
+  if(!/^\d{4,8}$/.test($('sOtp').value)) { delete $('sOtp').dataset.sent; return toast('اكتب الرمز'); }
   const r = await fetch('/api/bot/sahm-otp',{method:'POST',headers:H,body:JSON.stringify({code:$('sOtp').value})});
-  const j = await r.json(); if(!r.ok) return toast('❌ ' + (j.error||'فشل'));
-  $('sOtp').value=''; S = j; renderStatus(); fastPoll();
+  const j = await r.json(); if(!r.ok) { delete $('sOtp').dataset.sent; return toast('❌ ' + (j.error||'فشل')); }
+  $('sOtp').value=''; delete $('sOtp').dataset.sent; S = j; renderStatus(); fastPoll();
 }
 // تحديث سريع لحالة الدخول لمدة دقيقتين
-let fp; function fastPoll(){ clearInterval(fp); let n=0; fp=setInterval(()=>{ load(false); if(++n>60 || ['success','error','idle'].includes(S.loginState)) clearInterval(fp); }, 2000); }
+let fp; function fastPoll(){ clearInterval(fp); let n=0; fp=setInterval(()=>{ load(false); if(++n>150 || ['success','error','idle'].includes(S.loginState)) clearInterval(fp); }, 800); }
 
 async function sendTest(){
   const symbol=$('tSym').value.trim().toUpperCase(), price=Number($('tPrice').value);
