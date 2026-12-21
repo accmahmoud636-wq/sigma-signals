@@ -1791,6 +1791,42 @@ function apiPost(pathName, data) {
     req.write(body); req.end();
   });
 }
+// المفتاح العام بتاع منصة سهم (بيئة الإنتاج) — من توثيق Sahm Open API
+const SAHM_PLATFORM_PUB = 'MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQCor5NBBnSdtnu42OC2kyBInW8WwDWyPbiyJVO6qIXDnul1YBUDHfB/jJC3GUeLA6VSaT4pm3psX7QgSVnBn1Pc3pn0MFUQeVHFiH3aEN4XlMwvldXtvvrQnk2CiyPqarjzoiNrcV3xg/MQjK+Vp7ZUJK03TktkLma262IH7iV0TwIDAQAB';
+const pubPem = (b64) => '-----BEGIN PUBLIC KEY-----\n' + b64.match(/.{1,64}/g).join('\n') + '\n-----END PUBLIC KEY-----\n';
+// تشفير RSA على أجزاء (100 بايت) بالـ PKCS1 v1.5 — زي مكتبة سهم
+function rsaEncSeg(buf, pem) {
+  const c = require('crypto'); const out = [];
+  for (let i = 0; i < buf.length; i += 100)
+    out.push(c.publicEncrypt({ key: pem, padding: c.constants.RSA_PKCS1_PADDING }, buf.subarray(i, i + 100)));
+  return Buffer.concat(out);
+}
+// فك تشفير RSA على أجزاء (128 بايت). Node الجديد قافل PKCS1 في فك التشفير، فبنفك من غير padding ونشيله بإيدنا
+function rsaDecSeg(buf, privPem) {
+  const c = require('crypto'); const out = [];
+  for (let i = 0; i < buf.length; i += 128) {
+    const raw = c.privateDecrypt({ key: privPem, padding: c.constants.RSA_NO_PADDING }, buf.subarray(i, i + 128));
+    if (raw[0] !== 0 || raw[1] !== 2) throw new Error('فك تشفير غير صالح');
+    const sep = raw.indexOf(0, 2);
+    out.push(raw.subarray(sep + 1));
+  }
+  return Buffer.concat(out);
+}
+function saveKeys(k) { fs.writeFileSync(API_KEY_FILE, JSON.stringify(k), { mode: 0o600 }); }
+let apiToken = null, apiTokenAt = 0;
+// تسجيل دخول الـ API → توكن (صالح 3 ساعات وبيتمد مع أي طلب)
+async function apiLogin() {
+  const k = apiKeys();
+  if (!k || !k.loginPwd) throw new Error('باسورد دخول سهم مش محفوظ — اكتبه في المنصة');
+  const s = await Settings.findOne({ key: 'sahm' }, { projection: { sahmPhone: 1 } });
+  const mobile = String((s && s.sahmPhone) || '').replace(/\D/g, '').replace(/^966/, '').replace(/^0/, '');
+  const password = rsaEncSeg(Buffer.from(k.loginPwd, 'utf8'), pubPem(SAHM_PLATFORM_PUB)).toString('base64');
+  const r = await apiPost('/hs/login', { countryCode: 'SAU', mobile, deviceNo: k.deviceNo || deviceMac(), password });
+  if (!apiOk(r)) throw new Error('دخول الـ API اترفض: ' + (r.respMsg || r.respCode));
+  apiToken = rsaDecSeg(Buffer.from(r.data.token, 'base64'), k.privateKey).toString('utf8');
+  apiTokenAt = Date.now();
+  return apiToken;
+}
 const apiOk = (r) => r && ['0', '0000'].includes(String(r.respCode));   // سهم بترجع 0 أو 0000 للنجاح
 async function apiCommand(cmd) {
   const crypto = require('crypto');
@@ -1808,6 +1844,28 @@ async function apiCommand(cmd) {
     const pub = k.publicKey.replace(/-----[^-]+-----/g, '').replace(/\s+/g, '');
     await apiSet('keyready', '🔑 المفتاح العام جاهز — انسخه والصقه في صفحة سهم ودوس تحديث', { apiPubKey: pub, apiDevice: k.deviceNo });
     return;
+  }
+  if (cmd.type === 'api_setpwd' || cmd.type === 'api_login') {
+    const k0 = apiKeys();
+    if (!k0) return apiSet('error', '❌ لسه ما اتعملش مفتاح — دوس "توليد المفتاح" الأول');
+    if (cmd.type === 'api_setpwd') {
+      // الباسورد جاي متشفر من المتصفح بالمفتاح العام بتاعنا — بنفكه هنا ونحفظه على السيرفر بس
+      const pwd = crypto.privateDecrypt({ key: k0.privateKey, padding: crypto.constants.RSA_PKCS1_OAEP_PADDING, oaepHash: 'sha1' },
+        Buffer.from(String(cmd.enc || ''), 'base64')).toString('utf8');
+      if (!pwd) return apiSet('error', '❌ الباسورد فاضي');
+      k0.loginPwd = pwd; saveKeys(k0);
+      await Settings.updateOne({ key: 'sahm' }, { $set: { command: null } });   // نمسح الأمر (فيه الباسورد المتشفر)
+      log('🔐 باسورد دخول الـ API اتحفظ على السيرفر');
+    }
+    await apiSet('working', '⏳ بنجرب الدخول للـ API...');
+    try {
+      await apiLogin();
+      log('✅ دخول Sahm API نجح');
+      return apiSet('loggedin', '✅ دخول الـ API نجح — الخطوة الجاية: التداول بالـ API', { apiLoginAt: new Date() });
+    } catch (e) {
+      log('❌ دخول Sahm API: ' + e.message, 'warn');
+      return apiSet('error', '❌ ' + e.message);
+    }
   }
   const k = apiKeys();
   if (!k) return apiSet('error', '❌ لسه ما اتعملش مفتاح — دوس "توليد المفتاح" الأول');
