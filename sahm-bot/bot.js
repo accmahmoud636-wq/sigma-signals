@@ -1986,6 +1986,18 @@ const SahmApi = (() => {
       if (r.code !== 0) throw new Error(r.msg || ('كود ' + r.code));
       return !!num(r.payload, 1);
     }
+    async todayOrders(market, portfolio) {
+      const r = await this._send(T.Today, 'QueryTodayOrderListRequest', pbEncode([[1, 'str', market], [2, 'str', portfolio], [4, 'str', '100']]));
+      if (r.code !== 0) throw new Error('أوامر اليوم: ' + (r.msg || r.code));
+      const n = ['orderId', 'marketType', 'stockCode', 'orderQty', 'orderSide', 'orderPrice', 'orderType', 'entrustTime', 'validity', 'expiryDate',
+        'displaySize', 'executedAmount', 'executedPrice', 'cancelable', 'updateable', 'executedQty', 'outstandingQty', 'securityType', 'sessionType',
+        'orderStatus', 'statusDesc', 'stockNameEn', 'stockNameAr', '', '', '', 'portfolio'];
+      return (r.payload[1] || []).map((b) => {
+        const d = pbDecode(b), o = strMsg(d, n);
+        o.fee = (d[26] || []).reduce((a, fb) => a + (Number(str(pbDecode(fb), 3)) || 0), 0);
+        return o;
+      });
+    }
     async detail(market, orderId) {
       const r = await this._send(T.Detail, 'QueryOrderDetailRequest', pbEncode([[1, 'str', market], [2, 'str', orderId]]));
       if (r.code !== 0) throw new Error(r.msg || ('كود ' + r.code));
@@ -2031,6 +2043,7 @@ async function apiCall(fn) {          // لو الاتصال وقع: نفتحه 
     return fn(await apiTradeSession());
   }
 }
+let apiPfWarned = false;
 async function apiRefreshPortfolio() {
   if (!apiOn() || apiPfBusy) return;
   const pf = String(C.fundAccount || ''); if (!pf) return;
@@ -2042,12 +2055,28 @@ async function apiRefreshPortfolio() {
     const holdsList = await Promise.all(pos.filter((p) => Number(p.positionQty) > 0).map(async (p) => ({
       stockCode: p.stockCode, stockName: p.stockName, currentAmount: Number(p.positionQty), enableAmount: Number(p.enableQty),
       costPrice: Number(p.averageCost), lastPrice: (await livePrice(p.stockCode).catch(() => null)) || Number(p.averageCost) })));
-    const mv = holdsList.reduce((a, h) => a + h.currentAmount * (h.lastPrice || 0), 0);
-    const set = { [`${mk}.queryHoldsList`]: { holdsList }, [`${mk}.at`]: new Date(), [`${mk}.fund`]: pf };
+    for (const h of holdsList) { h.marketValue = Math.round(h.currentAmount * (h.lastPrice || 0) * 100) / 100; h.income = Math.round((h.lastPrice - h.costPrice) * h.currentAmount * 100) / 100; }
+    const mv = holdsList.reduce((a, h) => a + h.marketValue, 0);
+    const cashBook = Number(f.cash || 0), cashAv = Number(f.cashAvailable || 0);
+    // أوامر اليوم من الـ API (بنفس أسماء الحقول القديمة عشان صفحة المحفظة والتحليلات تفضل شغالة)
+    let orders = null;
+    try {
+      const raw = await apiCall((c) => c.todayOrders(m, pf));
+      const tms = (t) => { if (!t) return 0; if (/^\d{12,}$/.test(t)) return Number(t); const d = Date.parse(String(t).replace(' ', 'T') + (/[zZ+]/.test(t) ? '' : '+03:00')); return isFinite(d) ? d : 0; };
+      orders = raw.map((o) => ({ entrustId: o.orderId, id: o.orderId, stockCode: o.stockCode, stockName: o.stockNameEn, entrustBs: o.orderSide, entrustQty: Number(o.orderQty) || 0,
+        entrustPrice: Number(o.orderPrice) || 0, businessAmount: Number(o.executedQty) || 0, businessPrice: Number(o.executedPrice) || 0, totalFee: Math.round(o.fee * 100) / 100,
+        originalEntrustTime: tms(o.entrustTime), status: o.orderStatus, statusDesc: o.statusDesc, fundAccount: pf, sessionType: o.sessionType }));
+      storeOrders(orders, mk).catch(() => {});
+    } catch (e) { if (!apiPfWarned) { apiPfWarned = true; log('أوامر اليوم من الـ API: ' + e.message, 'warn'); } }
+    const set = { [`${mk}.queryHoldsList`]: { holdsList }, [`${mk}.at`]: new Date(), [`${mk}.fund`]: pf,
+      // ملخص الحساب من الـ API — بيمسح الأرقام القديمة اللي كانت جاية من المتصفح
+      [`${mk}.queryAllAsset`]: { totalCash: cashBook, security: { buyingPower: cashAv, cashCanWithDraw: Number(f.cashWithdrawable || 0), frozen: Number(f.amtFrozenTrading || 0), securityTotalCash: cashBook } },
+      [`${mk}.queryTodayProfitLoss`]: { netAsset: Math.round((cashBook + mv) * 100) / 100 },
+      [`${mk}.apiFund`]: f };
+    if (orders) set[`${mk}.queryTodayOrder`] = orders;
     for (const h of holdsList) if (h.stockCode && h.costPrice > 0) set[`${mk}.costs.${String(h.stockCode).replace(/\./g, '_')}`] = h.costPrice;
     await mongoose.connection.collection('sahmportfolio').updateOne({ key: 'sahm' }, { $set: set }, { upsert: true });
-    const cash = Number(f.cash || f.cashAvailable || 0);
-    apiAcc = { netAssets: Math.round((cash + mv) * 100) / 100, buyingPower: Number(f.cashAvailable || 0), currency: 'USD', at: new Date() };
+    apiAcc = { netAssets: Math.round((cashBook + mv) * 100) / 100, buyingPower: cashAv, currency: 'USD', at: new Date() };
     C.account = { ...(C.account || {}), ...apiAcc };
     lastAssetAt = Date.now();
   } finally { apiPfBusy = false; }
