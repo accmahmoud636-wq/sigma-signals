@@ -1141,6 +1141,7 @@ app.post('/api/bot/settings', auth, adminOnly, async (req, res) => {
       offsetPct: num(b.offsetPct, 0, 5),
       orderType: ['market','limit'].includes(b.orderType) ? b.orderType : undefined,
       fundAccount: typeof b.fundAccount === 'string' ? b.fundAccount.replace(/\D/g, '').slice(0, 15) : undefined,
+      sahmPhone: typeof b.sahmPhone === 'string' ? (b.sahmPhone.replace(/\D/g, '').replace(/^966/, '').replace(/^0/, '').slice(0, 10) || undefined) : undefined,
       tpPct:     num(b.tpPct, 0.1, 100),
       slPct:     num(b.slPct, 0.1, 100),
       tpSource:  ['signal','settings'].includes(b.tpSource) ? b.tpSource : undefined,
@@ -1559,7 +1560,7 @@ app.post('/api/bot/update', auth, adminOnly, async (req, res) => {
 app.post('/api/bot/api-cmd', auth, adminOnly, async (req, res) => {
   try {
     const type = String(req.body.type || '');
-    if (!['api_keygen', 'api_sendcode', 'api_bind', 'api_setpwd', 'api_login'].includes(type)) return res.status(400).json({ error: 'أمر غير معروف' });
+    if (!['api_keygen', 'api_sendcode', 'api_bind', 'api_setpwd', 'api_login', 'api_test'].includes(type)) return res.status(400).json({ error: 'أمر غير معروف' });
     const cmd = { id: Date.now().toString(36), type, at: new Date() };
     if (type === 'api_bind') cmd.code = String(req.body.code || '').replace(/\D/g, '').slice(0, 8);
     if (type === 'api_keygen' && req.body.force) cmd.force = true;
