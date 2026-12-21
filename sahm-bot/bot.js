@@ -1791,6 +1791,7 @@ function apiPost(pathName, data) {
     req.write(body); req.end();
   });
 }
+const apiOk = (r) => r && ['0', '0000'].includes(String(r.respCode));   // سهم بترجع 0 أو 0000 للنجاح
 async function apiCommand(cmd) {
   const crypto = require('crypto');
   if (cmd.type === 'api_keygen') {
@@ -1817,8 +1818,8 @@ async function apiCommand(cmd) {
   if (cmd.type === 'api_sendcode') {
     await apiSet('working', '⏳ بنطلب رمز ربط الجهاز من سهم...');
     const r = await apiPost('/hs/devicebind/sendAuthCode', { countryCode: 'SAU', mobile, sign });
-    log('🔌 ربط الجهاز — طلب الرمز: ' + JSON.stringify(r).slice(0, 200), String(r.respCode) === '0000' ? 'info' : 'warn');
-    if (String(r.respCode) === '0000') return apiSet('awaiting_code', '📩 رمز الربط اتبعت على جوالك — اكتبه ودوس "ربط الجهاز"');
+    log('🔌 ربط الجهاز — طلب الرمز: ' + JSON.stringify(r).slice(0, 200), apiOk(r) ? 'info' : 'warn');
+    if (apiOk(r)) return apiSet('awaiting_code', '📩 رمز الربط اتبعت على جوالك — اكتبه ودوس "ربط الجهاز"');
     return apiSet('error', '❌ سهم رفضت: ' + (r.respMsg || r.respCode) + ' — اتأكد إنك لصقت المفتاح العام في صفحة سهم ودوست تحديث');
   }
   if (cmd.type === 'api_bind') {
@@ -1827,8 +1828,8 @@ async function apiCommand(cmd) {
     await apiSet('working', '⏳ بنربط السيرفر بحسابك في سهم...');
     const r = await apiPost('/hs/devicebind/bind', { code, countryCode: 'SAU', mobile, deviceNo: k.deviceNo || deviceMac(),
       deviceType: 'Linux-' + require('os').release(), deviceName: 'open-api', sign });
-    log('🔌 ربط الجهاز: ' + JSON.stringify(r).slice(0, 200), String(r.respCode) === '0000' ? 'info' : 'warn');
-    if (String(r.respCode) === '0000') { tg('✅ السيرفر اترابط بـ Sahm API بنجاح'); return apiSet('bound', '✅ السيرفر اترابط بسهم بنجاح — الخطوة الجاية: تشغيل التداول بالـ API', { apiBoundAt: new Date() }); }
+    log('🔌 ربط الجهاز: ' + JSON.stringify(r).slice(0, 200), apiOk(r) ? 'info' : 'warn');
+    if (apiOk(r)) { tg('✅ السيرفر اترابط بـ Sahm API بنجاح'); return apiSet('bound', '✅ السيرفر اترابط بسهم بنجاح — الخطوة الجاية: تشغيل التداول بالـ API', { apiBoundAt: new Date() }); }
     return apiSet('error', '❌ الربط فشل: ' + (r.respMsg || r.respCode));
   }
 }
