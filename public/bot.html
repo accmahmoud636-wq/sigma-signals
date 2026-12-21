@@ -535,6 +535,12 @@ body.on-dash .kpis{display:none}
           <input class="inp" id="apiCode" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="8" placeholder="رمز الربط" style="letter-spacing:4px;text-align:center">
           <button class="btn btn-ghost" onclick="apiCmd('api_bind')">🔗 ربط الجهاز</button>
         </div>
+        <div style="margin-top:12px;font-size:12px;color:var(--muted,#9aa)">🔐 باسورد دخول حساب سهم (بيتشفر في المتصفح وبيتحفظ على السيرفر بس — المنصة ما بتشوفهوش)</div>
+        <div class="two" style="margin-top:6px">
+          <input class="inp" id="apiPwd" type="password" autocomplete="off" placeholder="باسورد دخول سهم" style="direction:ltr">
+          <button class="btn btn-ghost" onclick="apiSavePwd()">💾 حفظ وتجربة الدخول</button>
+        </div>
+        <button class="btn btn-ghost" style="margin-top:6px;width:100%" onclick="apiCmd('api_login')">🔄 تجربة دخول الـ API</button>
         <div id="apiMsg" style="margin-top:8px;font-size:13px"></div>
 
         <div class="sub">أدوات</div>
@@ -612,7 +618,7 @@ function renderStatus(){
   if (S.apiPubKey) { $('apiKeyBox').style.display = 'block'; if ($('apiPub').value !== S.apiPubKey) $('apiPub').value = S.apiPubKey; }
   const as = S.apiState || '';
   $('apiMsg').textContent = S.apiMsg || '';
-  $('apiMsg').style.color = as === 'error' ? 'var(--red)' : (as === 'bound' || as === 'keyready') ? 'var(--green)' : 'var(--yellow)';
+  $('apiMsg').style.color = as === 'error' ? 'var(--red)' : (as === 'bound' || as === 'keyready' || as === 'loggedin') ? 'var(--green)' : 'var(--yellow)';
   const tc = $('tgConn');
   tc.className = 'conn ' + ((S.tgTokenSet && S.tgChatId) ? 'ok' : 'bad');
   tc.textContent = (S.tgTokenSet && S.tgChatId) ? '✅ تليجرام محفوظ' : '— بيانات تليجرام ناقصة';
@@ -737,6 +743,21 @@ async function apiCmd(type){
   const r = await fetch('/api/bot/api-cmd',{method:'POST',headers:H,body:JSON.stringify(body)});
   const j = await r.json(); if(!r.ok) return toast('❌ ' + (j.error||'فشل'));
   S = j; renderStatus(); fastPoll();
+}
+async function apiSavePwd(){
+  const pwd = $('apiPwd').value;
+  if (!pwd) return toast('اكتب الباسورد');
+  if (!S.apiPubKey) return toast('دوس توليد المفتاح الأول');
+  try {
+    const der = Uint8Array.from(atob(S.apiPubKey), c => c.charCodeAt(0));
+    const key = await crypto.subtle.importKey('spki', der, { name: 'RSA-OAEP', hash: 'SHA-1' }, false, ['encrypt']);
+    const enc = new Uint8Array(await crypto.subtle.encrypt({ name: 'RSA-OAEP' }, key, new TextEncoder().encode(pwd)));
+    let bin = ''; enc.forEach(b => bin += String.fromCharCode(b));
+    $('apiPwd').value = '';
+    const r = await fetch('/api/bot/api-cmd',{method:'POST',headers:H,body:JSON.stringify({ type:'api_setpwd', enc: btoa(bin) })});
+    const j = await r.json(); if(!r.ok) return toast('❌ ' + (j.error||'فشل'));
+    S = j; renderStatus(); fastPoll(); toast('🔐 الباسورد اتبعت متشفر للسيرفر');
+  } catch (e) { toast('❌ ' + e.message); }
 }
 async function copyPub(){
   try { await navigator.clipboard.writeText($('apiPub').value); toast('📋 اتنسخ'); }
