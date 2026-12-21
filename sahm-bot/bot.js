@@ -415,6 +415,7 @@ function livePrice(symbol) {
 // بيع فوري بسعر السوق: في الجلسة الرسمية أمر "السوق" (بيتنفذ بالسعر الحالي على طول)
 // برّا الجلسة الرسمية سهم ما بتقبلش أمر سوق ← محدد تحت آخر سعر لحظي بـ 2% (بيتنفذ على طول بأحسن سعر طلب، مش بسعر الليمت)
 async function sellNow(symbol, qty, price) {
+  if (apiOn()) return apiSellNow(symbol, qty, price);
   const t0 = Date.now();
   const live = await livePrice(symbol).catch(() => null);
   if (live > 0) price = live;
@@ -805,7 +806,7 @@ async function monitorPositions() {
         tg(`❌ فشل البيع التلقائي ${p.symbol} (محاولة ${tries}/3): ${String(e.message).split('\n')[0].slice(0, 300)}` + (tries >= 3 ? '\n⚠️ بيعه بإيدك من المنصة أو من سهم' : ' — هيحاول تاني'), 'error');
         await pushShot('خطأ في البيع التلقائي ' + p.symbol);
         // نبدأ المحاولة الجاية من صفحة نضيفة
-        await page.reload({ waitUntil: 'domcontentloaded' }).catch(() => {});
+        if (page && !apiOn()) await page.reload({ waitUntil: 'domcontentloaded' }).catch(() => {});
         await sleep(3000);
       } finally { working = false; closingNow.delete(String(p._id)); }
     }).catch(() => { working = false; closingNow.delete(String(p._id)); });
@@ -874,6 +875,7 @@ async function realTicket() {
 }
 // تحديث بيانات المحفظة (الرصيد/الأسهم/الأوامر) + تجهيز التذكرة تاني
 async function refreshPortfolio() {
+  if (apiOn()) return apiRefreshPortfolio();
   if (working) return false;
   await page.reload({ waitUntil: 'domcontentloaded' }).catch(() => {});
   await page.waitForLoadState('networkidle', { timeout: 12000 }).catch(() => {});
@@ -1110,6 +1112,7 @@ function tp1Price(entry, tp, qty) {
 
 // ---------- تنفيذ أمر شراء ----------
 async function placeBuy(sig) {
+  if (apiOn()) return apiPlaceBuy(sig);
   const symbol = sig.symbol.toUpperCase();
   let { limit, amount, qty, capped } = sizeOrder(sig);
   if (qty < 1 && capped) {
@@ -1374,6 +1377,16 @@ async function sellOrder({ symbol, qty, price, confirm, market }) {
   symbol = String(symbol || '').toUpperCase(); qty = Math.floor(Number(qty)); price = Number(price);
   if (market) { const lv = await livePrice(symbol).catch(() => null); if (lv > 0) price = lv; }
   if (!symbol || !(qty > 0) || !(price > 0)) return setOrder('error', 'بيانات البيع ناقصة');
+  if (apiOn()) {
+    const lim = market ? round(price * 0.98) : price;
+    if (!confirm) return setOrder('preview', `جاهز: بيع ${qty} ${symbol} ${market ? 'بسعر السوق (محدد ' + lim + ')' : 'بسعر ' + lim} — اضغط "تأكيد البيع"`);
+    try {
+      const id = await apiCall((c) => c.place({ market: apiMkt(), portfolio: String(C.fundAccount || ''), symbol, qty, price: lim, side: '2', type: '3', ext: true }));
+      log(`🔴 API: بيع يدوي ${qty} ${symbol} @ ${lim} — رقم الأمر ${id}`);
+      for (const ms of [3000, 8000, 20000]) setTimeout(() => apiRefreshPortfolio().catch(() => {}), ms);
+      return setOrder('sent', `✅ أمر البيع اتبعت لسهم: ${qty} ${symbol} @ ${lim} (رقم ${id})`);
+    } catch (e) { return setOrder('error', 'سهم رفضت البيع: ' + e.message); }
+  }
   await setOrder('working', `${confirm ? 'جاري إرسال' : 'جاري تجهيز معاينة'} بيع ${qty} ${symbol} @ ${price}...`);
   working = true;
   try {
@@ -2004,6 +2017,82 @@ async function apiTradeSession() {
   return c;
 }
 
+// ═══════════ التنفيذ بالـ API (بدل المتصفح) ═══════════
+// شغال تلقائي أول ما باسورد دخول الـ API يتحفظ على السيرفر
+function apiOn() { const k = apiKeys(); return !!(k && k.loginPwd); }
+const apiMkt = () => (C.market === 'SA' ? 'S' : 'P');
+let apiAcc = null, apiPfBusy = false;
+async function apiCall(fn) {          // لو الاتصال وقع: نفتحه تاني ونعيد مرة واحدة
+  try { return await fn(await apiTradeSession()); }
+  catch (e) {
+    if (!/اتقفل|timeout|الوقت|ECONN|EPIPE|1012|1013|1014|112|login/i.test(e.message)) throw e;
+    log('🔄 Sahm API: إعادة فتح الاتصال (' + e.message + ')', 'warn');
+    if (apiClient) { apiClient.close(); apiClient = null; }
+    return fn(await apiTradeSession());
+  }
+}
+async function apiRefreshPortfolio() {
+  if (!apiOn() || apiPfBusy) return;
+  const pf = String(C.fundAccount || ''); if (!pf) return;
+  apiPfBusy = true;
+  try {
+    const mk = C.market === 'SA' ? 'SA' : 'US', m = apiMkt();
+    const f = await apiCall((c) => c.fund(m, pf));
+    const pos = await apiCall((c) => c.positions(m, pf));
+    const holdsList = await Promise.all(pos.filter((p) => Number(p.positionQty) > 0).map(async (p) => ({
+      stockCode: p.stockCode, stockName: p.stockName, currentAmount: Number(p.positionQty), enableAmount: Number(p.enableQty),
+      costPrice: Number(p.averageCost), lastPrice: (await livePrice(p.stockCode).catch(() => null)) || Number(p.averageCost) })));
+    const mv = holdsList.reduce((a, h) => a + h.currentAmount * (h.lastPrice || 0), 0);
+    const set = { [`${mk}.queryHoldsList`]: { holdsList }, [`${mk}.at`]: new Date(), [`${mk}.fund`]: pf };
+    for (const h of holdsList) if (h.stockCode && h.costPrice > 0) set[`${mk}.costs.${String(h.stockCode).replace(/\./g, '_')}`] = h.costPrice;
+    await mongoose.connection.collection('sahmportfolio').updateOne({ key: 'sahm' }, { $set: set }, { upsert: true });
+    const cash = Number(f.cash || f.cashAvailable || 0);
+    apiAcc = { netAssets: Math.round((cash + mv) * 100) / 100, buyingPower: Number(f.cashAvailable || 0), currency: 'USD', at: new Date() };
+    C.account = { ...(C.account || {}), ...apiAcc };
+    lastAssetAt = Date.now();
+  } finally { apiPfBusy = false; }
+}
+async function apiPlaceBuy(sig) {
+  const symbol = sig.symbol.toUpperCase();
+  await apiRefreshPortfolio().catch(() => {});   // قوة شرائية طازة
+  const { limit, amount, qty, capped } = sizeOrder(sig);
+  if (capped) log(`💰 المبلغ اتقص على القوة الشرائية: ${amount.toFixed(2)}$ (${qty} سهم)`, 'warn');
+  const sTp = Number(sig.tp), sSl = Number(sig.sl);
+  const useSig = C.tpSource !== 'settings' && sig.levelsFromAlert === true && sTp > limit && sSl > 0 && sSl < limit;
+  let tp = round(limit * (1 + (C.tpPct || 5) / 100));
+  let sl = round(limit * (1 - (C.slPct || 3) / 100));
+  if (useSig) { tp = round(sTp); sl = round(sSl); }
+  const tps = useSig ? okTps(sig.tps, limit) : null;
+  if (tps) tp = tps[tps.length - 1];
+  const tp1 = tps ? null : tp1Price(limit, tp, qty);
+  if (qty < 1) throw new Error(`المبلغ ${amount.toFixed(2)}$ أقل من سعر سهم واحد (${limit}$)` + (capped ? ` — القوة الشرائية ${C.account && C.account.buyingPower}$` : ''));
+  const sess = usSession();
+  const info = { symbol, limit, qty, tp, tp1, tps, sl, tpSrc: useSig ? 'signal' : 'settings', mkt: false, session: 'API · ' + sess, sessionOpts: [sess], newFields: [], fillSec: '0', fund: String(C.fundAccount || '') };
+  if (C.dry) { log(`🧪 تجربة (API): شراء ${qty} ${symbol} @ ${limit} — ما اتبعتش`); return { status: 'dry-run', ...info }; }
+  if (!info.fund) throw new Error('رقم المحفظة مش محفوظ في المنصة');
+  const t0 = Date.now();
+  try {
+    const id = await apiCall((c) => c.place({ market: apiMkt(), portfolio: info.fund, symbol, qty, price: limit, side: '1', type: '3', ext: true }));
+    info.orderId = id; info.fillSec = ((Date.now() - t0) / 1000).toFixed(2);
+    log(`🎯 API: أمر شراء ${qty} ${symbol} @ ${limit} — رقم الأمر ${id} (${info.fillSec} ث)`);
+    for (const ms of [3000, 8000, 20000]) setTimeout(() => apiRefreshPortfolio().catch(() => {}), ms);
+    return { status: 'sent', ...info };
+  } catch (e) {
+    log(`⛔ API: سهم رفضت شراء ${symbol}: ${e.message}`, 'warn');
+    return { status: 'rejected', reason: e.message, ...info };
+  }
+}
+async function apiSellNow(symbol, qty, price) {
+  const live = await livePrice(symbol).catch(() => null);
+  if (live > 0) price = live;
+  const lim = round(price * 0.98);   // محدد تحت آخر سعر بـ 2% = بيتنفذ فوراً بأحسن سعر
+  const t0 = Date.now();
+  const id = await apiCall((c) => c.place({ market: apiMkt(), portfolio: String(C.fundAccount || ''), symbol, qty, price: lim, side: '2', type: '3', ext: true }));
+  log(`⚡ API: بيع ${qty} ${symbol} (محدد @ ${lim}، آخر سعر ${price}) — رقم الأمر ${id} (${((Date.now() - t0) / 1000).toFixed(2)} ث)`);
+  for (const ms of [3000, 8000, 20000]) setTimeout(() => apiRefreshPortfolio().catch(() => {}), ms);
+  return { mkt: false, price, orderId: id };
+}
+
 // المفتاح العام بتاع منصة سهم (بيئة الإنتاج) — من توثيق Sahm Open API
 const SAHM_PLATFORM_PUB = 'MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQCor5NBBnSdtnu42OC2kyBInW8WwDWyPbiyJVO6qIXDnul1YBUDHfB/jJC3GUeLA6VSaT4pm3psX7QgSVnBn1Pc3pn0MFUQeVHFiH3aEN4XlMwvldXtvvrQnk2CiyPqarjzoiNrcV3xg/MQjK+Vp7ZUJK03TktkLma262IH7iV0TwIDAQAB';
 const pubPem = (b64) => '-----BEGIN PUBLIC KEY-----\n' + b64.match(/.{1,64}/g).join('\n') + '\n-----END PUBLIC KEY-----\n';
@@ -2124,7 +2213,7 @@ async function apiCommand(cmd) {
 }
 
 async function checkCommands() {
-  try { await applySession(); } catch (e) { log('نقل الجلسة: ' + e.message, 'error'); }
+  if (!apiOn()) { try { await applySession(); } catch (e) { log('نقل الجلسة: ' + e.message, 'error'); } }
   const s = await Settings.findOne({ key: 'sahm' }, { projection: { command: 1, sahmPhone: 1, sahmMethod: 1 } });
   const cmd = s && s.command;
   if (!cmd || cmd.id === lastCmd) return;
@@ -2178,6 +2267,7 @@ async function todayPnl() {
 
 // قراءة قيمة الحساب والقوة الشرائية من صفحة المحافظ (لو مفيش أمر شغال)
 async function readAccount() {
+  if (apiOn()) return apiAcc;
   if (!page || !page.url().startsWith(URL_PORTFOLIO)) return null;
   const txt = await page.locator('body').innerText().catch(() => '');
   const grab = (label) => {
@@ -2251,17 +2341,17 @@ async function handle(sig, Signals) {
 
   } catch (e) {
 
-    await page.screenshot({ path: path.join(SHOTS, `${Date.now()}-${sig.symbol}-error.png`) }).catch(() => {});
+    if (page && !apiOn()) await page.screenshot({ path: path.join(SHOTS, `${Date.now()}-${sig.symbol}-error.png`) }).catch(() => {});
     await pushShot(`خطأ في شراء ${sig.symbol}: ${String(e.message).split('\n')[0].slice(0, 80)}`);
     // تشخيص: إيه اللي ظاهر في صفحة سهم ساعة الخطأ
-    try {
+    if (page && !apiOn()) try {
       const frames = page.frames().map((f) => f.url().replace(/^https?:\/\//, '').slice(0, 50)).filter((u) => u && !/google|linkedin|recaptcha|about:blank|facebook|clarity/.test(u));
       const modal = await page.locator('.n-modal, .n-dialog, .n-drawer').locator('visible=true').allInnerTexts().catch(() => []);
       const body = (await page.locator('body').innerText().catch(() => '')).replace(/\s+/g, ' ');
       log(`🔍 خطأ ${sig.symbol} | الرابط: ${page.url().slice(0, 80)} | الإطارات: ${frames.join(' , ')} | نافذة مفتوحة: ${modal.join(' ').replace(/\s+/g, ' ').slice(0, 250) || 'لا'} | الصفحة: ${body.slice(0, 350)}`, 'warn');
       log(`🔍 زراير التداول: ${await page.locator('button.trade-button').count()} | مسجل: ${await isLoggedIn()}`, 'warn');
     } catch (_) {}
-    await page.keyboard.press('Escape').catch(() => {});
+    if (page && !apiOn()) await page.keyboard.press('Escape').catch(() => {});
     // البوت كان ضغط "تأكيد" قبل الخطأ ← الأمر غالباً وصل سهم. نسجله "مستني التأكيد" وفحص المحفظة يفتحه لو اتنفذ (أو يلغيه بعد 6 ساعات)
     const bi = lastBuyInfo;
     if (confirmClicked && bi && String(bi.symbol).toUpperCase() === String(sig.symbol).toUpperCase()) {
@@ -2302,7 +2392,7 @@ async function handle(sig, Signals) {
   // نبضة كل دقيقة: المنصة بتعرض "البوت متصل"
   working = false;
   const beat = async () => {
-    const set = { heartbeat: new Date(), botMode: C.dry ? 'dry' : 'live', brokerLoggedIn: loggedIn };
+    const set = { heartbeat: new Date(), botMode: C.dry ? 'dry' : 'live', brokerLoggedIn: loggedIn || !!(apiOn() && apiClient && apiClient.alive) };
     if (!working) { const acc = await readAccount().catch(() => null); if (acc) set.account = acc; }
     await Settings.updateOne({ key: 'sahm' }, { $set: set }).catch(() => {});
   };
@@ -2332,7 +2422,8 @@ async function handle(sig, Signals) {
     }, 90 * 1000, 'تحديث المحفظة');
   }, 60 * 1000);
   beat(); setInterval(async () => { await refreshSettings().catch(() => {}); beat(); }, 60 * 1000);
-  await openBrowser();
+  if (!apiOn()) await openBrowser();
+  else log('⚡ وضع Sahm API: التنفيذ بالـ API — المتصفح مقفول');
   // أوامر المنصة (تسجيل الدخول/الرمز) — كل ثانيتين
   let cmdQueued = false;
   // Fast lane: update / logout run within ~1s, without waiting behind queued page tasks
@@ -2361,10 +2452,19 @@ async function handle(sig, Signals) {
   }, 1000);
   setInterval(() => { if (cmdQueued) return; cmdQueued = true; enqueue(() => checkCommands().finally(() => { cmdQueued = false; }), 4 * 60 * 1000, 'أوامر المنصة').then(() => { cmdQueued = false; }); }, 2000);
 
+  if (apiOn()) {
+    // وضع الـ API: نفتح اتصال التداول ونقرا المحفظة — من غير متصفح ولا SMS
+    for (let i = 0; i < 5; i++) {
+      try { await apiRefreshPortfolio(); log('✅ Sahm API متصل — الرصيد المتاح ' + (apiAcc && apiAcc.buyingPower)); break; }
+      catch (e) { log('Sahm API: ' + e.message + ' — هجرب تاني', 'warn'); await sleep(15000); }
+    }
+    await Settings.updateOne({ key: 'sahm' }, { $set: { loginState: 'success', loginMsg: '⚡ متصل بسهم عن طريق الـ API', brokerLoggedIn: !!(apiClient && apiClient.alive) } });
+    setInterval(() => { if (!working) apiRefreshPortfolio().catch((e) => log('تحديث المحفظة (API): ' + e.message, 'warn')); }, 20 * 1000);
+  }
   // ثواني بس: لو الجلسة المحفوظة اشتغلت، سهم بترد ببيانات الحساب على طول
-  for (let i = 0; i < 20 && !lastAssetAt; i++) await sleep(500);
+  for (let i = 0; i < 20 && !lastAssetAt && !apiOn(); i++) await sleep(500);
   if (lastAssetAt) { loggedIn = true; await Settings.updateOne({ key: 'sahm' }, { $set: { loginState: 'success', loginMsg: 'متصل (الجلسة المحفوظة)', brokerLoggedIn: true } }); }
-  if (!loggedIn && !(await ensureLoggedIn())) {
+  if (!apiOn() && !loggedIn && !(await ensureLoggedIn())) {
     console.log('🔐 سجّل الدخول: من المنصة (صفحة التداول الآلي → دخول سهم) أو من نافذة المتصفح');
     tg('🔐 بوت سهم محتاج تسجيل دخول — ادخل من صفحة التداول الآلي في المنصة');
     await Settings.updateOne({ key: 'sahm' }, { $set: { loginState: 'idle', loginMsg: 'البوت محتاج تسجيل دخول' } });
@@ -2372,8 +2472,8 @@ async function handle(sig, Signals) {
     await sleep(2000);
     await page.goto(URL_PORTFOLIO, { waitUntil: 'domcontentloaded' }).catch(() => {});
   }
-  loggedIn = true; beat();
-  log('✅ مسجل دخول في سهم');
+  if (!apiOn()) { loggedIn = true; log('✅ مسجل دخول في سهم'); }
+  beat();
 
   const Signals = mongoose.connection.collection('signals');
   log('✅ البوت متصل بالمنصة — مستني الإشارات');
@@ -2407,13 +2507,13 @@ async function handle(sig, Signals) {
 
   // مراقبة الصفقات المفتوحة كل ثانيتين: بيع سوق فوراً عند الهدف الأول أو الوقف
   let monBusy = false;
-  setInterval(async () => { if (monBusy || !loggedIn) return; monBusy = true; try { await monitorPositions(); } catch (e) { log('مراقبة الصفقات: ' + e.message, 'warn'); } finally { monBusy = false; } }, 2000);
+  setInterval(async () => { if (monBusy || !(loggedIn || apiOn())) return; monBusy = true; try { await monitorPositions(); } catch (e) { log('مراقبة الصفقات: ' + e.message, 'warn'); } finally { monBusy = false; } }, 2000);
 
   // ===== إبقاء الجلسة حية =====
   // كل 4 دقايق (لو مفيش أمر شغال): ريفرش لصفحة المحافظ = نشاط على الحساب، فالجلسة ما تقفلش من الخمول
   let sessionStart = Date.now(), sessionEndNotified = false;
   setInterval(async () => {
-    if (working || loginBusy) return;
+    if (working || loginBusy || apiOn()) return;
     if (!loggedIn) { await prepLogin().catch(() => {}); return; }
     try {
       await ensureBrowser();
