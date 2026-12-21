@@ -517,6 +517,26 @@ body.on-dash .kpis{display:none}
         </div>
         <div class="conn bad" id="tgConn" style="margin-top:8px">— غير متصل</div>
 
+        <div class="sub">🔌 Sahm API (التداول الآلي الرسمي)</div>
+        <div style="font-size:12px;color:var(--muted,#9aa);line-height:1.8;margin-bottom:8px">
+          1) دوس <b>توليد المفتاح</b> وانسخ المفتاح العام والصقه في صفحة سهم ودوس "تحديث".<br>
+          2) دوس <b>طلب رمز الربط</b> — هيوصلك SMS.<br>
+          3) اكتب الرمز ودوس <b>ربط الجهاز</b>.
+        </div>
+        <div class="two">
+          <button class="btn btn-ghost" onclick="apiCmd('api_keygen')">🔑 توليد المفتاح</button>
+          <button class="btn btn-ghost" onclick="apiCmd('api_sendcode')">📩 طلب رمز الربط</button>
+        </div>
+        <div id="apiKeyBox" style="display:none;margin-top:8px">
+          <textarea class="inp" id="apiPub" readonly style="height:70px;font-size:11px;direction:ltr;text-align:left;font-family:monospace"></textarea>
+          <button class="btn btn-ghost" style="margin-top:6px;width:100%" onclick="copyPub()">📋 نسخ المفتاح العام</button>
+        </div>
+        <div class="two" style="margin-top:8px">
+          <input class="inp" id="apiCode" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="8" placeholder="رمز الربط" style="letter-spacing:4px;text-align:center">
+          <button class="btn btn-ghost" onclick="apiCmd('api_bind')">🔗 ربط الجهاز</button>
+        </div>
+        <div id="apiMsg" style="margin-top:8px;font-size:13px"></div>
+
         <div class="sub">أدوات</div>
         <div class="tools">
           <button class="btn btn-ghost" onclick="showShot()">📸 صفحة سهم</button>
@@ -589,6 +609,10 @@ function renderStatus(){
   const LM = {sending:'⏳ ', awaiting_otp:'📩 ', verifying:'⏳ ', success:'✅ ', error:'❌ '};
   $('loginMsg').textContent = S.loginMsg ? (LM[st2]||'') + S.loginMsg : '';
   $('loginMsg').style.color = st2==='error' ? 'var(--red)' : st2==='success' ? 'var(--green)' : 'var(--yellow)';
+  if (S.apiPubKey) { $('apiKeyBox').style.display = 'block'; if ($('apiPub').value !== S.apiPubKey) $('apiPub').value = S.apiPubKey; }
+  const as = S.apiState || '';
+  $('apiMsg').textContent = S.apiMsg || '';
+  $('apiMsg').style.color = as === 'error' ? 'var(--red)' : (as === 'bound' || as === 'keyready') ? 'var(--green)' : 'var(--yellow)';
   const tc = $('tgConn');
   tc.className = 'conn ' + ((S.tgTokenSet && S.tgChatId) ? 'ok' : 'bad');
   tc.textContent = (S.tgTokenSet && S.tgChatId) ? '✅ تليجرام محفوظ' : '— بيانات تليجرام ناقصة';
@@ -707,6 +731,17 @@ async function loadLogs(){
   $('logs').innerHTML = L.map(l=>`<div class="log ${l.level}"><span class="t">[${new Date(l.at).toLocaleTimeString('ar')}]</span>${String(l.msg).replace(/</g,'&lt;')}</div>`).join('');
 }
 
+async function apiCmd(type){
+  const body = { type };
+  if (type === 'api_bind') { body.code = $('apiCode').value.trim(); if (!/^\d{4,8}$/.test(body.code)) return toast('اكتب رمز الربط'); }
+  const r = await fetch('/api/bot/api-cmd',{method:'POST',headers:H,body:JSON.stringify(body)});
+  const j = await r.json(); if(!r.ok) return toast('❌ ' + (j.error||'فشل'));
+  S = j; renderStatus(); fastPoll();
+}
+async function copyPub(){
+  try { await navigator.clipboard.writeText($('apiPub').value); toast('📋 اتنسخ'); }
+  catch(_) { $('apiPub').select(); document.execCommand('copy'); toast('📋 اتنسخ'); }
+}
 async function sahmLogin(){
   const r = await fetch('/api/bot/sahm-login',{method:'POST',headers:H,body:JSON.stringify({phone:$('sPhone').value,method:$('sMethod').value})});
   const j = await r.json(); if(!r.ok) return toast('❌ ' + (j.error||'فشل'));
@@ -740,7 +775,7 @@ async function sahmOtp(){
   $('sOtp').value=''; delete $('sOtp').dataset.sent; S = j; renderStatus(); fastPoll();
 }
 // تحديث سريع لحالة الدخول لمدة دقيقتين
-let fp; function fastPoll(){ clearInterval(fp); let n=0; fp=setInterval(()=>{ load(false); if(++n>150 || ['success','error','idle'].includes(S.loginState)) clearInterval(fp); }, 800); }
+let fp; function fastPoll(){ clearInterval(fp); let n=0; fp=setInterval(()=>{ load(false); if(++n>150 || (['success','error','idle'].includes(S.loginState) && S.apiState!=='working')) clearInterval(fp); }, 800); }
 
 async function sendTest(){
   const symbol=$('tSym').value.trim().toUpperCase(), price=Number($('tPrice').value);
