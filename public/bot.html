@@ -428,6 +428,7 @@ body.on-dash .kpis{display:none}
           <button class="btn btn-ghost" onclick="apiSavePwd()">💾 حفظ وتجربة الدخول</button>
         </div>
         <button class="btn btn-ghost" style="margin-top:6px;width:100%" onclick="apiCmd('api_login')">🔄 تجربة دخول الـ API</button>
+        <button class="btn btn-ghost" style="margin-top:6px;width:100%" onclick="apiCmd('api_test')">🧪 اختبار التداول (رصيد + مراكز — من غير أوامر)</button>
 
         <div class="sub">🔢 رمز التداول</div>
         <div class="two field">
@@ -625,7 +626,7 @@ function renderStatus(){
   if (S.apiPubKey) { $('apiKeyBox').style.display = 'block'; if ($('apiPub').value !== S.apiPubKey) $('apiPub').value = S.apiPubKey; }
   const as = S.apiState || '';
   $('apiMsg').textContent = S.apiMsg || '';
-  $('apiMsg').style.color = as === 'error' ? 'var(--red)' : (as === 'bound' || as === 'keyready' || as === 'loggedin') ? 'var(--green)' : 'var(--yellow)';
+  $('apiMsg').style.color = as === 'error' ? 'var(--red)' : (as === 'bound' || as === 'keyready' || as === 'loggedin' || as === 'trading') ? 'var(--green)' : 'var(--yellow)';
   const tc = $('tgConn');
   tc.className = 'conn ' + ((S.tgTokenSet && S.tgChatId) ? 'ok' : 'bad');
   tc.textContent = (S.tgTokenSet && S.tgChatId) ? '✅ تليجرام محفوظ' : '— بيانات تليجرام ناقصة';
