@@ -1791,6 +1791,219 @@ function apiPost(pathName, data) {
     req.write(body); req.end();
   });
 }
+// ═══════════ Sahm Open API — عميل TCP (من غير أي مكتبات خارجية) ═══════════
+// البروتوكول حسب توثيق سهم: هيدر 151 بايت + PBRequest/PBResponse (Protobuf)
+// أول رسالة (InitConnect) متشفرة RSA بمفتاح المنصة، والباقي AES-128-ECB بالمفتاح اللي بيرجع
+const SahmApi = (() => {
+  const crypto = require('crypto');
+  const net = require('net');
+
+  // ─── Protobuf مصغّر (بنستخدم strings/varint/bytes بس) ───
+  const varint = (n) => { n = BigInt(n); const out = []; do { let b = Number(n & 0x7fn); n >>= 7n; if (n) b |= 0x80; out.push(b); } while (n); return Buffer.from(out); };
+  const key = (no, wt) => varint((no << 3) | wt);
+  function pbEncode(fields) {              // fields: [[no, 'str'|'int'|'bytes'|'bool', value], ...]
+    const parts = [];
+    for (const [no, t, v] of fields) {
+      if (v === undefined || v === null || v === '') continue;
+      if (t === 'int' || t === 'bool') { parts.push(key(no, 0), varint(t === 'bool' ? (v ? 1 : 0) : v)); }
+      else { const b = Buffer.isBuffer(v) ? v : Buffer.from(String(v), 'utf8'); parts.push(key(no, 2), varint(b.length), b); }
+    }
+    return Buffer.concat(parts);
+  }
+  function pbDecode(buf) {                 // → { fieldNo: [values...] } (varint → BigInt، length → Buffer)
+    const out = {}; let i = 0;
+    const rv = () => { let r = 0n, s = 0n, b; do { b = buf[i++]; r |= BigInt(b & 0x7f) << s; s += 7n; } while (b & 0x80); return r; };
+    while (i < buf.length) {
+      const k = Number(rv()), no = k >> 3, wt = k & 7; let v;
+      if (wt === 0) v = rv();
+      else if (wt === 2) { const len = Number(rv()); v = buf.subarray(i, i + len); i += len; }
+      else if (wt === 1) { v = buf.subarray(i, i + 8); i += 8; }
+      else if (wt === 5) { v = buf.subarray(i, i + 4); i += 4; }
+      else throw new Error('protobuf wire type ' + wt);
+      (out[no] = out[no] || []).push(v);
+    }
+    return out;
+  }
+  const str = (d, no) => (d[no] && d[no][0] !== undefined ? Buffer.from(d[no][0]).toString('utf8') : '');
+  const num = (d, no) => (d[no] && typeof d[no][0] === 'bigint' ? Number(BigInt.asIntN(64, d[no][0])) : 0);
+  const any = (typeName, body) => pbEncode([[1, 'str', 'type.googleapis.com/' + typeName], [2, 'bytes', body]]);
+  const strMsg = (d, names) => { const o = {}; names.forEach((n, i) => { if (n) o[n] = str(d, i + 1); }); return o; };
+
+  // ─── Snappy (فك الضغط بس — لو السيرفر ضغط الرد) ───
+  function snappyUncompress(src) {
+    let i = 0, len = 0, shift = 0, b;
+    do { b = src[i++]; len |= (b & 0x7f) << shift; shift += 7; } while (b & 0x80);
+    const out = Buffer.alloc(len); let o = 0;
+    while (i < src.length) {
+      const tag = src[i++], t = tag & 3;
+      if (t === 0) {
+        let l = tag >> 2;
+        if (l >= 60) { const n = l - 59; l = 0; for (let k = 0; k < n; k++) l |= src[i++] << (8 * k); }
+        l += 1; src.copy(out, o, i, i + l); i += l; o += l;
+      } else {
+        let l, off;
+        if (t === 1) { l = ((tag >> 2) & 7) + 4; off = ((tag >> 5) << 8) | src[i++]; }
+        else if (t === 2) { l = (tag >> 2) + 1; off = src.readUInt16LE(i); i += 2; }
+        else { l = (tag >> 2) + 1; off = src.readUInt32LE(i); i += 4; }
+        for (let k = 0; k < l; k++, o++) out[o] = out[o - off];
+      }
+    }
+    return out;
+  }
+
+  // ─── RSA / AES ───
+  const pubPem = (b64) => '-----BEGIN PUBLIC KEY-----\n' + b64.match(/.{1,64}/g).join('\n') + '\n-----END PUBLIC KEY-----\n';
+  function rsaEnc(buf, pem) { const out = []; for (let i = 0; i < buf.length; i += 100) out.push(crypto.publicEncrypt({ key: pem, padding: crypto.constants.RSA_PKCS1_PADDING }, buf.subarray(i, i + 100))); return Buffer.concat(out); }
+  function rsaDec(buf, priv) {
+    const out = [];
+    for (let i = 0; i < buf.length; i += 128) {
+      const raw = crypto.privateDecrypt({ key: priv, padding: crypto.constants.RSA_NO_PADDING }, buf.subarray(i, i + 128));
+      if (raw[0] !== 0 || raw[1] !== 2) throw new Error('RSA decrypt failed');
+      out.push(raw.subarray(raw.indexOf(0, 2) + 1));
+    }
+    return Buffer.concat(out);
+  }
+  const aesEnc = (k, b) => { const c = crypto.createCipheriv('aes-128-ecb', k, null); return Buffer.concat([c.update(b), c.final()]); };
+  const aesDec = (k, b) => { const c = crypto.createDecipheriv('aes-128-ecb', k, null); return Buffer.concat([c.update(b), c.final()]); };
+  const sign = (b, priv) => crypto.sign('sha1', b, priv);
+
+  const HDR = 151;
+  const MSG = { HEART: 0, REQ: 1, RESP: 2, NOTIFY: 3 };
+  const T = { Init: 300000, KeepLogin: 300001, Portfolio: 300002, Unlock: 300003, Fund: 300004, Position: 300005,
+              MaxBuy: 300006, Place: 300007, Modify: 300008, Cancel: 300009, Today: 300011, Detail: 300014 };
+
+  function header(msgType, serial, body, sig) {
+    const h = Buffer.alloc(HDR);
+    h.write('HS', 0, 'ascii'); h.writeInt16LE(msgType, 2); h.writeUInt8(0, 4); h.writeUInt8(0, 5);
+    h.writeUInt32LE(serial >>> 0, 6); h.writeUInt32LE(body.length, 10);
+    (sig || Buffer.alloc(128)).copy(h, 14, 0, 128); h.writeUInt8(0, 142); h.writeBigUInt64LE(1n, 143);
+    return Buffer.concat([h, body]);
+  }
+
+  class Client {
+    constructor(o) { Object.assign(this, o); this.serial = 0; this.pending = new Map(); this.buf = Buffer.alloc(0); this.aes = null; this.alive = false; }
+    log(m, l) { if (this.onLog) this.onLog(m, l); }
+    connect(host, port) {
+      return new Promise((res, rej) => {
+        const s = net.createConnection({ host, port, timeout: 20000 }, () => { s.setTimeout(0); this.alive = true; res(); });
+        s.on('timeout', () => s.destroy(new Error('اتصال سهم TCP: timeout')));
+        s.on('error', (e) => { this.alive = false; rej(e); this._failAll(e); });
+        s.on('close', () => { this.alive = false; this._failAll(new Error('اتصال سهم اتقفل')); if (this.onClose) this.onClose(); });
+        s.on('data', (d) => this._onData(d));
+        this.sock = s;
+      });
+    }
+    close() { clearInterval(this.hbT); clearInterval(this.klT); try { this.sock && this.sock.destroy(); } catch (_) {} this.alive = false; }
+    _failAll(e) { for (const [, p] of this.pending) p.rej(e); this.pending.clear(); }
+    _onData(d) {
+      this.buf = Buffer.concat([this.buf, d]);
+      while (this.buf.length >= HDR) {
+        const len = this.buf.readUInt32LE(10);
+        if (this.buf.length < HDR + len) return;
+        const h = this.buf.subarray(0, HDR), body = this.buf.subarray(HDR, HDR + len);
+        this.buf = this.buf.subarray(HDR + len);
+        try { this._onPacket(h, body); } catch (e) { this.log('Sahm API رد مش مفهوم: ' + e.message, 'warn'); }
+      }
+    }
+    _onPacket(h, body) {
+      const msgType = h.readInt16LE(2), serial = h.readUInt32LE(6), comp = h.readUInt8(142);
+      if (msgType === MSG.HEART) return;
+      let plain = serial === 0 ? rsaDec(body, this.privateKey) : aesDec(this.aes, body);
+      if (comp > 0) plain = snappyUncompress(plain);
+      const d = pbDecode(plain);
+      if (msgType === MSG.NOTIFY) {
+        const p = d[4] ? pbDecode(d[4][0]) : {};
+        if (this.onNotify) this.onNotify({ type: num(d, 1), payload: p[2] ? pbDecode(p[2][0]) : {} });
+        return;
+      }
+      const reqId = str(d, 2), code = num(d, 3), msg = str(d, 4);
+      const anyD = d[5] ? pbDecode(d[5][0]) : {};
+      const payload = anyD[2] ? pbDecode(anyD[2][0]) : {};
+      const p = this.pending.get(reqId);
+      if (p) { this.pending.delete(reqId); clearTimeout(p.t); p.res({ code, msg, payload }); }
+    }
+    _send(reqType, payloadType, payloadBody, msgType = MSG.REQ, timeoutMs = 15000) {
+      const requestId = crypto.randomUUID();
+      const reqBody = pbEncode([[1, 'int', reqType], [2, 'str', requestId], [3, 'int', Date.now()],
+        [4, 'bytes', payloadType ? any(payloadType, payloadBody) : null], [5, 'str', this.token]]);
+      const serial = reqType === T.Init ? 0 : ++this.serial;
+      const sig = sign(reqBody, this.privateKey);
+      let body = reqBody;
+      if (msgType !== MSG.HEART) body = reqType === T.Init ? rsaEnc(reqBody, pubPem(this.platformPub)) : aesEnc(this.aes, reqBody);
+      const pkt = header(msgType, msgType === MSG.HEART ? 0 : serial, body, sig);
+      if (msgType === MSG.HEART) { this.sock.write(pkt); return Promise.resolve(null); }
+      return new Promise((res, rej) => {
+        const t = setTimeout(() => { this.pending.delete(requestId); rej(new Error('سهم ما ردتش في الوقت')); }, timeoutMs);
+        this.pending.set(requestId, { res, rej, t });
+        this.sock.write(pkt);
+      });
+    }
+    async start(host, port) {
+      await this.connect(host, port);
+      const r = await this._send(T.Init, 'InitConnectReq', pbEncode([[1, 'str', this.deviceNo]]));
+      if (r.code !== 0) throw new Error('InitConnect: ' + (r.msg || r.code));
+      this.aes = Buffer.from(str(r.payload, 1), 'base64');
+      const hbSec = num(r.payload, 2) || 30;
+      const pwd = rsaEnc(Buffer.from(String(this.tradePin), 'utf8'), pubPem(this.platformPub)).toString('base64');
+      const u = await this._send(T.Unlock, 'UnLockTradeRequest', pbEncode([[1, 'str', pwd], [2, 'str', '1']]));
+      if (u.code !== 0 || !num(u.payload, 1)) throw new Error('فتح التداول (رمز التداول): ' + (u.msg || u.code));
+      this.hbT = setInterval(() => { try { this._send(0, 'HeartBeat', Buffer.alloc(0), MSG.HEART); } catch (_) {} }, Math.min(hbSec, 30) * 1000);
+      this.klT = setInterval(() => { this._send(T.KeepLogin, null, null).catch(() => {}); }, 60 * 1000);
+      return true;
+    }
+    async fund(market, portfolio) {
+      const r = await this._send(T.Fund, 'QueryFundInfoRequest', pbEncode([[1, 'str', market], [2, 'str', portfolio]]));
+      if (r.code !== 0) throw new Error('الرصيد: ' + (r.msg || r.code));
+      return strMsg(r.payload, ['portfolio', 'cashWithdrawable', 'cashAvailable', 'cash', 'amtFrozenTrading']);
+    }
+    async positions(market, portfolio) {
+      const r = await this._send(T.Position, 'QueryPositionListRequest', pbEncode([[1, 'str', market], [2, 'str', portfolio]]));
+      if (r.code !== 0) throw new Error('المراكز: ' + (r.msg || r.code));
+      return (r.payload[1] || []).map((b) => strMsg(pbDecode(b), ['stockCode', 'stockName', 'securityType', 'positionStatus', 'positionQty', 'enableQty', 'averageCost', 'dilutedCost']));
+    }
+    async place(o) {   // o: {market, portfolio, symbol, qty, price, side:'1'|'2', type:'3'|'5', ext:true}
+      const r = await this._send(T.Place, 'PlaceOrderRequest', pbEncode([[1, 'str', o.market], [2, 'str', o.portfolio], [3, 'str', o.symbol],
+        [4, 'str', o.price != null ? String(o.price) : ''], [5, 'str', String(o.qty)], [6, 'str', o.side], [7, 'str', o.type || '3'],
+        [10, 'str', o.ext === false ? '0' : '1']]));
+      if (r.code !== 0) throw new Error(r.msg || ('كود ' + r.code));
+      return str(r.payload, 1);
+    }
+    async cancel(market, portfolio, orderId) {
+      const r = await this._send(T.Cancel, 'CancelOrderRequest', pbEncode([[1, 'str', market], [2, 'str', portfolio], [3, 'str', orderId]]));
+      if (r.code !== 0) throw new Error(r.msg || ('كود ' + r.code));
+      return !!num(r.payload, 1);
+    }
+    async detail(market, orderId) {
+      const r = await this._send(T.Detail, 'QueryOrderDetailRequest', pbEncode([[1, 'str', market], [2, 'str', orderId]]));
+      if (r.code !== 0) throw new Error(r.msg || ('كود ' + r.code));
+      const n = ['orderId', 'marketType', 'stockCode', 'orderQty', 'orderSide', 'orderPrice', 'orderType', 'entrustTime', 'validity', 'expiryDate',
+        'displaySize', 'executedAmount', 'executedPrice', 'cancelable', 'updateable', 'executedQty', 'outstandingQty', 'securityType', 'sessionType',
+        'orderStatus', 'statusDesc', '', '', '', '', 'portfolio', 'rejectDesc'];
+      return strMsg(r.payload, n);
+    }
+  }
+  return { Client, pbEncode, pbDecode, snappyUncompress, rsaEnc, rsaDec, aesEnc, aesDec, header, T, MSG };
+})();
+
+// جلسة التداول بالـ API: دخول → عنوان سيرفر التداول → اتصال TCP → فتح التداول برمز التداول
+let apiClient = null;
+async function apiTradeSession() {
+  if (apiClient && apiClient.alive && apiClient.aes) return apiClient;
+  const k = apiKeys(); if (!k) throw new Error('مفتاح الـ API مش موجود');
+  if (!C.tradePin) throw new Error('رمز التداول مش محفوظ في المنصة');
+  const token = await apiLogin();
+  const srv = await apiPost('/hs/config/queryServer', { token });
+  const hp = srv && srv.data && srv.data.tradeServer;
+  if (!hp) throw new Error('سهم ما رجّعتش عنوان سيرفر التداول: ' + JSON.stringify(srv).slice(0, 150));
+  const [host, port] = String(hp).split(':');
+  const c = new SahmApi.Client({ token, privateKey: k.privateKey, platformPub: SAHM_PLATFORM_PUB, deviceNo: k.deviceNo || deviceMac(),
+    tradePin: C.tradePin, onLog: (m, l) => log(m, l), onClose: () => { if (apiClient === c) apiClient = null; } });
+  await c.start(host, Number(port));
+  apiClient = c;
+  log('🔓 Sahm API: اتصال التداول مفتوح (' + host + ')');
+  return c;
+}
+
 // المفتاح العام بتاع منصة سهم (بيئة الإنتاج) — من توثيق Sahm Open API
 const SAHM_PLATFORM_PUB = 'MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQCor5NBBnSdtnu42OC2kyBInW8WwDWyPbiyJVO6qIXDnul1YBUDHfB/jJC3GUeLA6VSaT4pm3psX7QgSVnBn1Pc3pn0MFUQeVHFiH3aEN4XlMwvldXtvvrQnk2CiyPqarjzoiNrcV3xg/MQjK+Vp7ZUJK03TktkLma262IH7iV0TwIDAQAB';
 const pubPem = (b64) => '-----BEGIN PUBLIC KEY-----\n' + b64.match(/.{1,64}/g).join('\n') + '\n-----END PUBLIC KEY-----\n';
@@ -1844,6 +2057,24 @@ async function apiCommand(cmd) {
     const pub = k.publicKey.replace(/-----[^-]+-----/g, '').replace(/\s+/g, '');
     await apiSet('keyready', '🔑 المفتاح العام جاهز — انسخه والصقه في صفحة سهم ودوس تحديث', { apiPubKey: pub, apiDevice: k.deviceNo });
     return;
+  }
+  if (cmd.type === 'api_test') {
+    await apiSet('working', '⏳ بنفتح اتصال التداول ونقرا الرصيد والمراكز...');
+    try {
+      if (apiClient) { apiClient.close(); apiClient = null; }
+      const c = await apiTradeSession();
+      const mkt = (C.market || 'US') === 'SA' ? 'S' : 'P';
+      const pf = String(C.fundAccount || '');
+      if (!pf) throw new Error('رقم المحفظة مش محفوظ في المنصة');
+      const f = await c.fund(mkt, pf);
+      const pos = await c.positions(mkt, pf);
+      const posTxt = pos.filter((p) => Number(p.positionQty) > 0).map((p) => p.stockCode + '×' + p.positionQty).join('، ') || 'مفيش';
+      log('✅ Sahm API: الرصيد المتاح ' + f.cashAvailable + ' — المراكز: ' + posTxt);
+      return apiSet('trading', '✅ التداول بالـ API شغال — الرصيد المتاح: ' + f.cashAvailable + ' | المراكز: ' + posTxt, { apiTestAt: new Date() });
+    } catch (e) {
+      log('❌ Sahm API اختبار التداول: ' + e.message, 'warn');
+      return apiSet('error', '❌ ' + e.message);
+    }
   }
   if (cmd.type === 'api_setpwd' || cmd.type === 'api_login') {
     const k0 = apiKeys();
