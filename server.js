@@ -197,7 +197,13 @@ const BotSettingsSchema = new mongoose.Schema({
   loginMsg:   { type: String,  default: '' },
   orderState: { type: String,  default: '' },  // بيع من المنصة: working / preview / sent / error
   orderMsg:   { type: String,  default: '' },
-  orderAt:    { type: Date }
+  orderAt:    { type: Date },
+  // ─── Sahm Open API (المفتاح العام بس — الخاص على السيرفر) ───
+  apiPubKey:  { type: String,  default: '' },
+  apiDevice:  { type: String,  default: '' },
+  apiState:   { type: String,  default: '' },   // keyready | working | awaiting_code | bound | error
+  apiMsg:     { type: String,  default: '' },
+  apiBoundAt: { type: Date }
 }, { timestamps: true, collection: 'botsettings' });
 const BotSettings = mongoose.model('BotSettings', BotSettingsSchema);
 const BotLog = mongoose.model('BotLog', new mongoose.Schema({
@@ -1544,6 +1550,20 @@ app.post('/api/bot/update', auth, adminOnly, async (req, res) => {
       command: { id: Date.now().toString(36), type: 'update', at: new Date() },
       loginState: 'sending', loginMsg: 'جاري إرسال أمر التحديث للبوت...'
     } }, { upsert: true, new: true });
+    res.json(maskSettings(s));
+  } catch(e) { res.status(500).json({ error: e.message }); }
+});
+
+// Sahm Open API: توليد المفتاح / طلب رمز ربط الجهاز / ربط الجهاز — كله بيتنفذ على السيرفر
+app.post('/api/bot/api-cmd', auth, adminOnly, async (req, res) => {
+  try {
+    const type = String(req.body.type || '');
+    if (!['api_keygen', 'api_sendcode', 'api_bind'].includes(type)) return res.status(400).json({ error: 'أمر غير معروف' });
+    const cmd = { id: Date.now().toString(36), type, at: new Date() };
+    if (type === 'api_bind') cmd.code = String(req.body.code || '').replace(/\D/g, '').slice(0, 8);
+    if (type === 'api_keygen' && req.body.force) cmd.force = true;
+    const s = await BotSettings.findOneAndUpdate({ key: 'sahm' }, { $set: {
+      command: cmd, apiState: 'working', apiMsg: '⏳ جاري إرسال الأمر للبوت...' } }, { upsert: true, new: true });
     res.json(maskSettings(s));
   } catch(e) { res.status(500).json({ error: e.message }); }
 });
