@@ -203,7 +203,8 @@ const BotSettingsSchema = new mongoose.Schema({
   apiDevice:  { type: String,  default: '' },
   apiState:   { type: String,  default: '' },   // keyready | working | awaiting_code | bound | error
   apiMsg:     { type: String,  default: '' },
-  apiBoundAt: { type: Date }
+  apiBoundAt: { type: Date },
+  apiLoginAt: { type: Date }
 }, { timestamps: true, collection: 'botsettings' });
 const BotSettings = mongoose.model('BotSettings', BotSettingsSchema);
 const BotLog = mongoose.model('BotLog', new mongoose.Schema({
@@ -1116,7 +1117,7 @@ const maskSettings = (s) => {
   o.tgTokenSet = !!o.tgToken;
   o.tgToken = o.tgToken ? '••••' + o.tgToken.slice(-4) : '';
   o.tradePinSet = !!o.tradePin; o.tradePin = '';   // الرمز ما بيرجعش للصفحة أبداً
-  if (o.command) o.command = { type: o.command.type };
+  if (o.command) o.command = { type: o.command.type };   // (الأمر بيتبعت للصفحة من غير أي بيانات زي الباسورد المتشفر)
   return o;
 };
 
@@ -1558,10 +1559,14 @@ app.post('/api/bot/update', auth, adminOnly, async (req, res) => {
 app.post('/api/bot/api-cmd', auth, adminOnly, async (req, res) => {
   try {
     const type = String(req.body.type || '');
-    if (!['api_keygen', 'api_sendcode', 'api_bind'].includes(type)) return res.status(400).json({ error: 'أمر غير معروف' });
+    if (!['api_keygen', 'api_sendcode', 'api_bind', 'api_setpwd', 'api_login'].includes(type)) return res.status(400).json({ error: 'أمر غير معروف' });
     const cmd = { id: Date.now().toString(36), type, at: new Date() };
     if (type === 'api_bind') cmd.code = String(req.body.code || '').replace(/\D/g, '').slice(0, 8);
     if (type === 'api_keygen' && req.body.force) cmd.force = true;
+    if (type === 'api_setpwd') {   // الباسورد جاي متشفر من المتصفح بمفتاح السيرفر العام — المنصة ما بتشوفهوش
+      cmd.enc = String(req.body.enc || '').slice(0, 1000);
+      if (!cmd.enc) return res.status(400).json({ error: 'الباسورد فاضي' });
+    }
     const s = await BotSettings.findOneAndUpdate({ key: 'sahm' }, { $set: {
       command: cmd, apiState: 'working', apiMsg: '⏳ جاري إرسال الأمر للبوت...' } }, { upsert: true, new: true });
     res.json(maskSettings(s));
