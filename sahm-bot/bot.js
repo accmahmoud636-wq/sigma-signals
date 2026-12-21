@@ -1762,11 +1762,83 @@ async function selfUpdate() {
 }
 
 let lastCmd = null;
+// ═══════════ Sahm Open API: المفاتيح وربط الجهاز (من غير ما تدخل على السيرفر) ═══════════
+// المفتاح الخاص بيتعمل هنا على السيرفر وبيفضل في ملف عليه بس — عمره ما بيتبعت للمنصة ولا لـ GitHub
+const API_KEY_FILE = path.join(__dirname, 'sahm_api_keys.json');
+const API_HOST = 'quantapi.sahmcapital.com';
+function apiKeys() { try { return JSON.parse(fs.readFileSync(API_KEY_FILE, 'utf8')); } catch (_) { return null; } }
+const apiSet = (apiState, apiMsg, extra = {}) =>
+  Settings.updateOne({ key: 'sahm' }, { $set: { apiState, apiMsg, ...extra } });
+function deviceMac() {
+  const nets = require('os').networkInterfaces();
+  const names = Object.keys(nets).sort((a, b) => (b === 'eth0') - (a === 'eth0'));
+  for (const n of names) {
+    if (n === 'lo') continue;
+    for (const a of nets[n] || []) {
+      if (a.mac && a.mac !== '00:00:00:00:00:00' && !a.internal) return a.mac.replace(/:/g, '-').toLowerCase();
+    }
+  }
+  return '';
+}
+function apiPost(pathName, data) {
+  const body = new URLSearchParams(data).toString();
+  return new Promise((resolve, reject) => {
+    const req = https.request({ host: API_HOST, path: pathName, method: 'POST', timeout: 20000,
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'Content-Length': Buffer.byteLength(body), 'Accept-Charset': 'utf-8' } },
+      (res) => { let t = ''; res.on('data', (c) => t += c); res.on('end', () => { try { resolve(JSON.parse(t)); } catch (_) { reject(new Error('رد غير مفهوم من سهم: ' + t.slice(0, 150))); } }); });
+    req.on('timeout', () => req.destroy(new Error('سهم ما ردتش (timeout)')));
+    req.on('error', reject);
+    req.write(body); req.end();
+  });
+}
+async function apiCommand(cmd) {
+  const crypto = require('crypto');
+  if (cmd.type === 'api_keygen') {
+    let k = apiKeys();
+    if (!k || cmd.force) {
+      const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', {
+        modulusLength: 1024,
+        publicKeyEncoding: { type: 'spki', format: 'pem' },
+        privateKeyEncoding: { type: 'pkcs8', format: 'pem' } });
+      k = { publicKey, privateKey, deviceNo: deviceMac(), at: new Date().toISOString() };
+      fs.writeFileSync(API_KEY_FILE, JSON.stringify(k), { mode: 0o600 });
+      log('🔑 اتعمل مفتاح API جديد على السيرفر');
+    }
+    const pub = k.publicKey.replace(/-----[^-]+-----/g, '').replace(/\s+/g, '');
+    await apiSet('keyready', '🔑 المفتاح العام جاهز — انسخه والصقه في صفحة سهم ودوس تحديث', { apiPubKey: pub, apiDevice: k.deviceNo });
+    return;
+  }
+  const k = apiKeys();
+  if (!k) return apiSet('error', '❌ لسه ما اتعملش مفتاح — دوس "توليد المفتاح" الأول');
+  const s = await Settings.findOne({ key: 'sahm' }, { projection: { sahmPhone: 1 } });
+  const mobile = String((s && s.sahmPhone) || '').replace(/\D/g, '').replace(/^966/, '').replace(/^0/, '');
+  if (!mobile) return apiSet('error', '❌ رقم الجوال مش محفوظ في المنصة');
+  const sign = crypto.sign('sha1', Buffer.from(mobile, 'utf8'), k.privateKey).toString('hex');
+  if (cmd.type === 'api_sendcode') {
+    await apiSet('working', '⏳ بنطلب رمز ربط الجهاز من سهم...');
+    const r = await apiPost('/hs/devicebind/sendAuthCode', { countryCode: 'SAU', mobile, sign });
+    log('🔌 ربط الجهاز — طلب الرمز: ' + JSON.stringify(r).slice(0, 200), String(r.respCode) === '0000' ? 'info' : 'warn');
+    if (String(r.respCode) === '0000') return apiSet('awaiting_code', '📩 رمز الربط اتبعت على جوالك — اكتبه ودوس "ربط الجهاز"');
+    return apiSet('error', '❌ سهم رفضت: ' + (r.respMsg || r.respCode) + ' — اتأكد إنك لصقت المفتاح العام في صفحة سهم ودوست تحديث');
+  }
+  if (cmd.type === 'api_bind') {
+    const code = String(cmd.code || '').trim();
+    if (!/^\d{4,8}$/.test(code)) return apiSet('error', '❌ الرمز لازم يكون أرقام');
+    await apiSet('working', '⏳ بنربط السيرفر بحسابك في سهم...');
+    const r = await apiPost('/hs/devicebind/bind', { code, countryCode: 'SAU', mobile, deviceNo: k.deviceNo || deviceMac(),
+      deviceType: 'Linux-' + require('os').release(), deviceName: 'open-api', sign });
+    log('🔌 ربط الجهاز: ' + JSON.stringify(r).slice(0, 200), String(r.respCode) === '0000' ? 'info' : 'warn');
+    if (String(r.respCode) === '0000') { tg('✅ السيرفر اترابط بـ Sahm API بنجاح'); return apiSet('bound', '✅ السيرفر اترابط بسهم بنجاح — الخطوة الجاية: تشغيل التداول بالـ API', { apiBoundAt: new Date() }); }
+    return apiSet('error', '❌ الربط فشل: ' + (r.respMsg || r.respCode));
+  }
+}
+
 async function checkCommands() {
   try { await applySession(); } catch (e) { log('نقل الجلسة: ' + e.message, 'error'); }
   const s = await Settings.findOne({ key: 'sahm' }, { projection: { command: 1, sahmPhone: 1, sahmMethod: 1 } });
   const cmd = s && s.command;
   if (!cmd || cmd.id === lastCmd) return;
+  if (String(cmd.type || '').startsWith('api_')) return;   // أوامر الـ API بتتنفذ في الـ fast lane
   lastCmd = cmd.id;
   // أمر قديم (من قبل إعادة التشغيل أو اتأخر ورا شغل تاني) ما ننفذوش — بس نقول للمنصة
   // الدخول والرمز بيستنوا لحد 6 دقايق (صفحة سهم ممكن تبقى بطيئة) — باقي الأوامر دقيقتين
@@ -1981,7 +2053,11 @@ async function handle(sig, Signals) {
       const cmd = s && s.command;
       if (!cmd || cmd.id === lastCmd || cmd.id === fastCmdId) return;
       if (cmd.at && Date.now() - new Date(cmd.at).getTime() > 2 * 60 * 1000) return;
-      if ((cmd.type === 'login' || cmd.type === 'otp') && !loginBusy && !working) {
+      if (String(cmd.type || '').startsWith('api_')) {
+        fastCmdId = lastCmd = cmd.id;
+        await apiCommand(cmd).catch(async (e) => { log('Sahm API: ' + e.message, 'error'); await apiSet('error', '❌ ' + e.message).catch(() => {}); });
+      }
+      else if ((cmd.type === 'login' || cmd.type === 'otp') && !loginBusy && !working) {
         fastCmdId = lastCmd = cmd.id; loginBusy = true;
         try {
           const s2 = await Settings.findOne({ key: 'sahm' }, { projection: { sahmPhone: 1, sahmMethod: 1 } });
