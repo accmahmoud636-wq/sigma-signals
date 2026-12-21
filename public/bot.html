@@ -389,6 +389,76 @@ body.on-dash .kpis{display:none}
   <!-- ===== ⚙️ الإعدادات ===== -->
   <section class="pane" id="p-set">
     <div class="grid">
+      <!-- 1) الحساب والاتصال بسهم (API) -->
+      <div class="card">
+        <h2>🔌 حساب سهم — Sahm API</h2>
+        <div id="apiMsg" class="hint" style="font-size:13px;margin-bottom:8px"></div>
+        <div class="two field">
+          <div><label class="l">الوسيط</label>
+            <select class="sel" id="broker">
+              <option value="sahm-vps">🇸🇦 سهم</option>
+              <option disabled>tastytrade — قريباً</option>
+              <option disabled>Interactive Brokers — قريباً</option>
+            </select></div>
+          <div><label class="l">السوق</label>
+            <select class="sel" id="market" onchange="setMarket()">
+              <option value="US">🇺🇸 الأمريكي</option>
+              <option value="SA">🇸🇦 السعودي</option>
+            </select></div>
+        </div>
+        <div class="field"><label class="l">رقم المحفظة</label>
+          <input class="inp" id="fundAccount" placeholder="800906239 (فاضي = المفتوحة)" inputmode="numeric" onchange="post({fundAccount:this.value.trim()})"></div>
+        <div id="loginBox">
+          <label class="l">رقم الجوال المسجّل في سهم</label>
+          <div style="display:flex;gap:6px;margin-bottom:8px">
+            <span class="inp" style="width:62px;text-align:center">+966</span>
+            <input class="inp" id="sPhone" type="tel" placeholder="5xxxxxxxx" maxlength="10" onchange="post({sahmPhone:this.value.replace(/\D/g,'')})">
+          </div>
+          <!-- الدخول القديم بالمتصفح (اتصال + رمز SMS) اتشال — الدخول بقى من قسم Sahm API تحت -->
+          <select class="sel" id="sMethod" style="display:none"><option value="sms">SMS</option></select>
+          <div id="otpBox" style="display:none"><input id="sOtp" type="hidden"></div>
+          <div class="hint" id="loginMsg" style="display:none"></div>
+        </div>
+
+
+        <div class="sub">🔐 دخول الـ API</div>
+        <div class="hint" style="margin-bottom:6px">باسورد دخول حساب سهم — بيتشفر في المتصفح وبيتحفظ على السيرفر بس (المنصة ما بتشوفهوش).</div>
+        <div class="two" style="margin-top:6px">
+          <input class="inp" id="apiPwd" type="password" autocomplete="off" placeholder="باسورد دخول سهم" style="direction:ltr">
+          <button class="btn btn-ghost" onclick="apiSavePwd()">💾 حفظ وتجربة الدخول</button>
+        </div>
+        <button class="btn btn-ghost" style="margin-top:6px;width:100%" onclick="apiCmd('api_login')">🔄 تجربة دخول الـ API</button>
+
+        <div class="sub">🔢 رمز التداول</div>
+        <div class="two field">
+          <input class="inp" id="tradePin" type="password" inputmode="numeric" maxlength="8" placeholder="الرمز اللي سهم بتطلبه بعد إرسال الأمر" autocomplete="off">
+          <button class="btn btn-ghost" onclick="savePin()">💾 حفظ الرمز</button>
+        </div>
+        <div class="hint" id="pinState"></div>
+
+        <details style="margin-top:12px"><summary class="hint" style="cursor:pointer">⚙️ تجهيز الـ API (مرة واحدة — اتعمل ✅)</summary>
+          <div class="hint" style="line-height:1.8;margin:8px 0">
+            1) <b>توليد المفتاح</b> ← انسخ المفتاح العام والصقه في صفحة سهم ودوس "تحديث".<br>
+            2) <b>طلب رمز الربط</b> ← هيوصلك SMS.<br>
+            3) اكتب الرمز ودوس <b>ربط الجهاز</b>.<br>
+            ⚠️ ما تعيدهاش إلا لو غيّرت السيرفر — المفتاح الجديد بيلغي القديم.
+          </div>
+        <div class="two">
+          <button class="btn btn-ghost" onclick="apiCmd('api_keygen')">🔑 توليد المفتاح</button>
+          <button class="btn btn-ghost" onclick="apiCmd('api_sendcode')">📩 طلب رمز الربط</button>
+        </div>
+        <div id="apiKeyBox" style="display:none;margin-top:8px">
+          <textarea class="inp" id="apiPub" readonly style="height:70px;font-size:11px;direction:ltr;text-align:left;font-family:monospace"></textarea>
+          <button class="btn btn-ghost" style="margin-top:6px;width:100%" onclick="copyPub()">📋 نسخ المفتاح العام</button>
+        </div>
+        <div class="two" style="margin-top:8px">
+          <input class="inp" id="apiCode" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="8" placeholder="رمز الربط" style="letter-spacing:4px;text-align:center">
+          <button class="btn btn-ghost" onclick="apiCmd('api_bind')">🔗 ربط الجهاز</button>
+        </div>
+        </details>
+      </div>
+
+      <!-- 2) الصفقة والخروج -->
       <div class="card">
         <h2>🎯 الصفقة</h2>
         <div class="field">
@@ -405,6 +475,12 @@ body.on-dash .kpis{display:none}
           <div class="slide-top"><span>نسبة الصفقة من المحفظة</span></div>
           <div class="slide-row"><input type="range" id="sizePct" min="1" max="50" step="1" oninput="lbl('sizePct','%')"><span class="badge" id="sizePct-v"></span></div>
         </div>
+        <div class="field"><label class="l">سعر الأمر فوق الإشارة % (عشان يتنفذ على طول)</label><input class="inp" id="offsetPct" type="number" step="0.1" min="0"></div>
+        <div class="hint">كل الأوامر محددة (Limit) — بتشتغل في البري ماركت والجلسة الرسمية والافتر، والبوت بيختار "تداول ممتد" لوحده.</div>
+        <!-- مخفي: البوت بيستخدم أمر محدد دايماً ومراقبة الهدف/الوقف بنفسه -->
+        <select class="sel" id="orderType" style="display:none"><option value="limit">limit</option><option value="market">market</option></select>
+        <input type="checkbox" id="autoBracket" style="display:none">
+        <div class="sub">🚪 الهدف والوقف</div>
         <div class="field"><label class="l">مصدر الهدف والوقف</label>
           <select class="inp" id="tpSource" onchange="tpSrcUI()">
             <option value="signal">📐 من المؤشر (مستويات الموجة) — النسب تحت احتياطي</option>
@@ -438,13 +514,10 @@ body.on-dash .kpis{display:none}
           <div><label class="l">يبيع لو رجع من القمة %</label><input class="inp" id="trailPct" type="number" step="0.5" min="0.1"></div>
         </div>
         <div class="hint" id="trailHint" style="display:none;margin:-4px 0 8px">مع الهدف المتحرك البوت ما بيبيعش عند الهدف الثابت — بيسيب الربح يجري ويبيع لما السعر يرجع النسبة دي من أعلى سعر وصله. الوقف الأساسي شغال لحد ما المتحرك يبدأ.</div>
-        <div class="field"><label class="l">سعر الأمر فوق الإشارة % (عشان يتنفذ على طول)</label><input class="inp" id="offsetPct" type="number" step="0.1" min="0"></div>
-        <div class="hint">كل الأوامر محددة (Limit) — بتشتغل في البري ماركت والجلسة الرسمية والافتر، والبوت بيختار "تداول ممتد" لوحده.</div>
-        <!-- مخفي: البوت بيستخدم أمر محدد دايماً ومراقبة الهدف/الوقف بنفسه -->
-        <select class="sel" id="orderType" style="display:none"><option value="limit">limit</option><option value="market">market</option></select>
-        <input type="checkbox" id="autoBracket" style="display:none">
+        <button class="btn btn-gold" style="margin-top:8px" onclick="save()">💾 حفظ الإعدادات</button>
       </div>
 
+      <!-- 3) المخاطر + التنبيهات + الأدوات -->
       <div class="card">
         <h2>🛡️ إدارة المخاطر</h2>
         <div class="limits">
@@ -461,52 +534,8 @@ body.on-dash .kpis{display:none}
           <div class="field" style="margin-top:8px"><label class="l">نص جلسة التداول في سهم (فاضي = تلقائي)</label><input class="inp" id="session" type="text" style="font-family:var(--ar)"></div>
         </details>
         <button class="btn btn-gold" onclick="save()">💾 حفظ الإعدادات</button>
-      </div>
 
-      <div class="card">
-        <h2>🔌 الاتصال بسهم</h2>
-        <div class="two field">
-          <div><label class="l">الوسيط</label>
-            <select class="sel" id="broker">
-              <option value="sahm-vps">🇸🇦 سهم</option>
-              <option disabled>tastytrade — قريباً</option>
-              <option disabled>Interactive Brokers — قريباً</option>
-            </select></div>
-          <div><label class="l">السوق</label>
-            <select class="sel" id="market" onchange="setMarket()">
-              <option value="US">🇺🇸 الأمريكي</option>
-              <option value="SA">🇸🇦 السعودي</option>
-            </select></div>
-        </div>
-        <div class="field"><label class="l">رقم المحفظة</label>
-          <input class="inp" id="fundAccount" placeholder="800906239 (فاضي = المفتوحة)" inputmode="numeric" onchange="post({fundAccount:this.value.trim()})"></div>
-        <div id="loginBox">
-          <label class="l">رقم الجوال المسجّل في سهم</label>
-          <div style="display:flex;gap:6px;margin-bottom:8px">
-            <span class="inp" style="width:62px;text-align:center">+966</span>
-            <input class="inp" id="sPhone" type="tel" placeholder="5xxxxxxxx" maxlength="10">
-          </div>
-          <div class="two field">
-            <select class="sel" id="sMethod"><option value="sms">SMS</option><option value="whatsapp">واتساب</option></select>
-            <button class="btn btn-gold" onclick="sahmLogin()">🔑 اتصال</button>
-          </div>
-          <div id="otpBox" style="display:none">
-            <label class="l">رمز التحقق</label>
-            <div class="two">
-              <input class="inp" id="sOtp" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="8" placeholder="123456" style="letter-spacing:4px;text-align:center" oninput="this.value=this.value.replace(/\D/g,'');if(this.value.length===6&&!this.dataset.sent){this.dataset.sent=1;sahmOtp();}">
-              <button class="btn btn-green" onclick="sahmOtp()">✔ تأكيد</button>
-            </div>
-          </div>
-          <div class="hint" id="loginMsg"></div>
-        </div>
-
-        <div class="sub">رمز التداول في سهم</div>
-        <div class="two field">
-          <input class="inp" id="tradePin" type="password" inputmode="numeric" maxlength="8" placeholder="الرمز اللي سهم بتطلبه بعد إرسال الأمر" autocomplete="off">
-          <button class="btn btn-ghost" onclick="savePin()">💾 حفظ الرمز</button>
-        </div>
-        <div class="hint" id="pinState"></div>
-        <div class="sub">تليجرام</div>
+        <div class="sub">🔔 تليجرام</div>
         <div class="two field">
           <input class="inp" id="tgToken" type="password" placeholder="Bot Token">
           <input class="inp" id="tgChatId" type="text" placeholder="Chat ID">
@@ -517,39 +546,17 @@ body.on-dash .kpis{display:none}
         </div>
         <div class="conn bad" id="tgConn" style="margin-top:8px">— غير متصل</div>
 
-        <div class="sub">🔌 Sahm API (التداول الآلي الرسمي)</div>
-        <div style="font-size:12px;color:var(--muted,#9aa);line-height:1.8;margin-bottom:8px">
-          1) دوس <b>توليد المفتاح</b> وانسخ المفتاح العام والصقه في صفحة سهم ودوس "تحديث".<br>
-          2) دوس <b>طلب رمز الربط</b> — هيوصلك SMS.<br>
-          3) اكتب الرمز ودوس <b>ربط الجهاز</b>.
-        </div>
-        <div class="two">
-          <button class="btn btn-ghost" onclick="apiCmd('api_keygen')">🔑 توليد المفتاح</button>
-          <button class="btn btn-ghost" onclick="apiCmd('api_sendcode')">📩 طلب رمز الربط</button>
-        </div>
-        <div id="apiKeyBox" style="display:none;margin-top:8px">
-          <textarea class="inp" id="apiPub" readonly style="height:70px;font-size:11px;direction:ltr;text-align:left;font-family:monospace"></textarea>
-          <button class="btn btn-ghost" style="margin-top:6px;width:100%" onclick="copyPub()">📋 نسخ المفتاح العام</button>
-        </div>
-        <div class="two" style="margin-top:8px">
-          <input class="inp" id="apiCode" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="8" placeholder="رمز الربط" style="letter-spacing:4px;text-align:center">
-          <button class="btn btn-ghost" onclick="apiCmd('api_bind')">🔗 ربط الجهاز</button>
-        </div>
-        <div style="margin-top:12px;font-size:12px;color:var(--muted,#9aa)">🔐 باسورد دخول حساب سهم (بيتشفر في المتصفح وبيتحفظ على السيرفر بس — المنصة ما بتشوفهوش)</div>
-        <div class="two" style="margin-top:6px">
-          <input class="inp" id="apiPwd" type="password" autocomplete="off" placeholder="باسورد دخول سهم" style="direction:ltr">
-          <button class="btn btn-ghost" onclick="apiSavePwd()">💾 حفظ وتجربة الدخول</button>
-        </div>
-        <button class="btn btn-ghost" style="margin-top:6px;width:100%" onclick="apiCmd('api_login')">🔄 تجربة دخول الـ API</button>
-        <div id="apiMsg" style="margin-top:8px;font-size:13px"></div>
-
-        <div class="sub">أدوات</div>
+        <div class="sub">🛠 أدوات</div>
         <div class="tools">
-          <button class="btn btn-ghost" onclick="showShot()">📸 صفحة سهم</button>
           <button class="btn btn-ghost" onclick="botUpdate()">⬆️ تحديث البوت</button>
           <button class="btn btn-ghost" onclick="openTpl()">📋 قالب التنبيه</button>
-          <button class="btn btn-ghost" id="logoutBtn" onclick="sahmLogout()" style="color:var(--red);border-color:rgba(255,77,77,.4)">🔌 قطع الاتصال</button>
         </div>
+        <details style="margin-top:10px"><summary class="hint" style="cursor:pointer">أدوات البوت القديم (المتصفح)</summary>
+          <div class="tools" style="margin-top:8px">
+            <button class="btn btn-ghost" onclick="showShot()">📸 صفحة سهم</button>
+            <button class="btn btn-ghost" id="logoutBtn" onclick="sahmLogout()" style="color:var(--red);border-color:rgba(255,77,77,.4)">🔌 قطع الاتصال</button>
+          </div>
+        </details>
       </div>
     </div>
   </section>
