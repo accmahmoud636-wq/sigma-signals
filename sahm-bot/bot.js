@@ -15,7 +15,7 @@ const { chromium } = require('playwright');
 // الإعدادات بتتقرا من منصة MILLIONAIRE (صفحة 🤖 بوت سهم) قبل كل إشارة
 const DEFAULTS = { paused: false, dryRun: true, amount: 100, offsetPct: 0.5, tpPct: 5, slPct: 3, tpSource: 'signal', tpTolPct: 1.5, tp1On: true, tp1Pct: 50, tp1BE: true, tradePin: '', trailOn: false, trailStart: 5, trailPct: 2, newsFilter: true,
                    minPrice: 3, maxPrice: 5, maxPerDay: 5, session: '', broker: 'sahm',
-                   sizeMode: 'fixed', sizePct: 10, market: 'US', orderType: 'market', fundAccount: '', dailyProfitTarget: 0, dailyLossLimit: 0, autoBracket: true };
+                   buyCancelMin: 5, sizeMode: 'fixed', sizePct: 10, market: 'US', orderType: 'market', fundAccount: '', dailyProfitTarget: 0, dailyLossLimit: 0, autoBracket: true };
 let C = { ...DEFAULTS };
 let Settings; // collection botsettings
 async function refreshSettings() {
@@ -511,6 +511,43 @@ async function checkSelling(col) {
   }
 }
 
+
+// ⏱️ أمر الشراء اللي ما اتنفذش خلال C.buyCancelMin دقيقة (افتراضي 5) بيتلغى من سهم — عشان الفلوس ما تفضلش محجوزة في أمر معلّق
+// (0 = إيقاف). شغال مع تنفيذ الـ API (محتاج رقم الأمر). لو اتنفذ جزء منه بنلغي الباقي بس ونكمل بالجزء المتنفذ.
+async function cancelStaleBuys(col) {
+  const lim = Number(C.buyCancelMin);
+  if (!(lim > 0) || C.dry || !apiOn()) return;
+  const stale = await col.find({ status: { $in: ['pending', 'unfilled'] }, orderId: { $nin: [null, ''] }, cancelTries: { $not: { $gte: 3 } },
+    openedAt: { $lte: new Date(Date.now() - lim * 60000) } }).toArray();
+  if (!stale.length) return;
+  const pf = String(C.fundAccount || ''), mk = apiMkt();
+  if (!pf) return;
+  let today;
+  try { today = await apiCall((c) => c.todayOrders(mk, pf)); } catch (e) { log('cancelStaleBuys: ' + e.message, 'warn'); return; }
+  for (const p of stale) {
+    const o = today.find((x) => String(x.orderId) === String(p.orderId));
+    if (!o) continue;                                      // مش ظاهر في أوامر اليوم (اتنفذ/اتلغى بالفعل) — فحص المحفظة هو اللي يحسمه
+    const exec = Number(o.executedQty) || 0, left = Number(o.outstandingQty) || 0;
+    if (!(left > 0)) continue;                             // اتنفذ بالكامل
+    try {
+      await apiCall((c) => c.cancel(mk, pf, String(p.orderId)));
+      log(`⏱️ اتلغى أمر شراء ${p.symbol} (${p.orderId}) — ما اتنفذش خلال ${lim} دقيقة`);
+      if (exec > 0) {
+        await col.updateOne({ _id: p._id }, { $set: { status: 'pending', qty: exec, partialCancel: true, cancelledAt: new Date() } });
+        tg(`⏱️ <b>${p.symbol}: اتنفذ جزء بس واتلغى الباقي</b> بعد ${lim} دقايق\nمتنفذ ${exec} سهم من ${p.qty} — الباقي اتلغى والفلوس اتفكت، والبوت هيتابع الـ ${exec} سهم بالهدف والوقف.`);
+      } else {
+        await col.updateOne({ _id: p._id }, { $set: { status: 'expired', closedAt: new Date(), cancelledAt: new Date(), reason: `أُلغي — ما اتنفذش خلال ${lim} دقيقة` } });
+        tg(`⏱️ <b>اتلغى أمر شراء ${p.symbol}</b> @ ${p.orderPrice || p.entry}\nما اتنفذش خلال ${lim} دقايق — الفلوس اتفكت من الأمر المعلّق وسهم تقدر تشتري بيها سهم تاني.`);
+      }
+      setTimeout(() => apiRefreshPortfolio().catch(() => {}), 2000);
+    } catch (e) {
+      const tries = (p.cancelTries || 0) + 1;
+      await col.updateOne({ _id: p._id }, { $set: { cancelTries: tries } });
+      tg(`⚠️ فشل إلغاء أمر شراء ${p.symbol} (محاولة ${tries}/3): ${String(e.message).split('\n')[0].slice(0, 200)}\nلو لسه معلّق الغيه يدويًا من سهم ← الأوامر.`, 'warn');
+    }
+  }
+}
+
 async function checkPending(col) {
   await checkSelling(col).catch((e) => log('checkSelling: ' + e.message, 'warn'));
   const pend = await col.find({ status: { $in: ['pending', 'unfilled', 'rejected'] } }).sort({ openedAt: -1 }).toArray();
@@ -574,6 +611,7 @@ async function checkPending(col) {
     await col.updateOne({ _id: o._id }, { $set: { status: 'closed', closedAt: new Date(), reason: 'مكررة — نفس الأسهم متابعة في صفقة تانية' } });
     tg(`🧹 ${o.symbol}: شلت صفقة مكررة من المتابعة (من غير بيع) — الأسهم اللي في المحفظة متابعة في صفقة واحدة بس`);
   }
+  await cancelStaleBuys(col).catch((e) => log('cancelStaleBuys: ' + e.message, 'warn'));
   await mergeSameSymbol(col).catch((e) => log('mergeSameSymbol: ' + e.message, 'warn'));
   await adoptUntracked(col).catch((e) => log('adoptUntracked: ' + e.message, 'warn'));
 }
@@ -2359,7 +2397,7 @@ async function handle(sig, Signals) {
     // حتى لو سهم ردّت برفض بنسجّل المركز "rejected" — لو اتضح إنه اتنفذ، فحص التنفيذ هيفتحه ويراقبه عادي
     if (r.status === 'sent' || r.status === 'rejected') await mongoose.connection.collection('botpositions').insertOne({
       symbol: r.symbol, qty: r.qty, entry: r.limit, tp: r.tp, tp1: r.tp1 || null, tps: r.tps || null, sl: r.sl, tpSrc: r.tpSrc, signalId: sig._id,
-      market: C.market === 'SA' ? 'SA' : 'US', status: r.status === 'sent' ? 'pending' : 'rejected', openedAt: new Date(), orderPrice: r.limit });
+      market: C.market === 'SA' ? 'SA' : 'US', status: r.status === 'sent' ? 'pending' : 'rejected', openedAt: new Date(), orderPrice: r.limit, orderId: r.orderId || null });
     await Signals.updateOne({ _id: sig._id }, { $set: { tradeResult: { broker: 'sahm', ...r, at: new Date() } } });
     if (r.status === 'rejected') return tg(`⛔ <b>سهم رفضت أمر الشراء: ${r.symbol}</b>\n${r.reason}\nكمية ${r.qty} | محدد $${r.limit}`, 'warn');
     tg(
