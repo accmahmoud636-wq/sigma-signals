@@ -15,7 +15,7 @@ const { chromium } = require('playwright');
 // الإعدادات بتتقرا من منصة MILLIONAIRE (صفحة 🤖 بوت سهم) قبل كل إشارة
 const DEFAULTS = { paused: false, dryRun: true, amount: 100, offsetPct: 0.5, tpPct: 5, slPct: 3, tpSource: 'signal', tpTolPct: 1.5, tp1On: true, tp1Pct: 50, tp1BE: true, tradePin: '', trailOn: false, trailStart: 5, trailPct: 2, newsFilter: true,
                    minPrice: 3, maxPrice: 5, maxPerDay: 5, session: '', broker: 'sahm',
-                   buyCancelMin: 5, sizeMode: 'fixed', sizePct: 10, market: 'US', orderType: 'market', fundAccount: '', dailyProfitTarget: 0, dailyLossLimit: 0, autoBracket: true };
+                   sizeMode: 'fixed', sizePct: 10, market: 'US', orderType: 'market', fundAccount: '', dailyProfitTarget: 0, dailyLossLimit: 0, autoBracket: true };
 let C = { ...DEFAULTS };
 let Settings; // collection botsettings
 async function refreshSettings() {
@@ -511,43 +511,6 @@ async function checkSelling(col) {
   }
 }
 
-
-// ⏱️ أمر الشراء اللي ما اتنفذش خلال C.buyCancelMin دقيقة (افتراضي 5) بيتلغى من سهم — عشان الفلوس ما تفضلش محجوزة في أمر معلّق
-// (0 = إيقاف). شغال مع تنفيذ الـ API (محتاج رقم الأمر). لو اتنفذ جزء منه بنلغي الباقي بس ونكمل بالجزء المتنفذ.
-async function cancelStaleBuys(col) {
-  const lim = Number(C.buyCancelMin);
-  if (!(lim > 0) || C.dry || !apiOn()) return;
-  const stale = await col.find({ status: { $in: ['pending', 'unfilled'] }, orderId: { $nin: [null, ''] }, cancelTries: { $not: { $gte: 3 } },
-    openedAt: { $lte: new Date(Date.now() - lim * 60000) } }).toArray();
-  if (!stale.length) return;
-  const pf = String(C.fundAccount || ''), mk = apiMkt();
-  if (!pf) return;
-  let today;
-  try { today = await apiCall((c) => c.todayOrders(mk, pf)); } catch (e) { log('cancelStaleBuys: ' + e.message, 'warn'); return; }
-  for (const p of stale) {
-    const o = today.find((x) => String(x.orderId) === String(p.orderId));
-    if (!o) continue;                                      // مش ظاهر في أوامر اليوم (اتنفذ/اتلغى بالفعل) — فحص المحفظة هو اللي يحسمه
-    const exec = Number(o.executedQty) || 0, left = Number(o.outstandingQty) || 0;
-    if (!(left > 0)) continue;                             // اتنفذ بالكامل
-    try {
-      await apiCall((c) => c.cancel(mk, pf, String(p.orderId)));
-      log(`⏱️ اتلغى أمر شراء ${p.symbol} (${p.orderId}) — ما اتنفذش خلال ${lim} دقيقة`);
-      if (exec > 0) {
-        await col.updateOne({ _id: p._id }, { $set: { status: 'pending', qty: exec, partialCancel: true, cancelledAt: new Date() } });
-        tg(`⏱️ <b>${p.symbol}: اتنفذ جزء بس واتلغى الباقي</b> بعد ${lim} دقايق\nمتنفذ ${exec} سهم من ${p.qty} — الباقي اتلغى والفلوس اتفكت، والبوت هيتابع الـ ${exec} سهم بالهدف والوقف.`);
-      } else {
-        await col.updateOne({ _id: p._id }, { $set: { status: 'expired', closedAt: new Date(), cancelledAt: new Date(), reason: `أُلغي — ما اتنفذش خلال ${lim} دقيقة` } });
-        tg(`⏱️ <b>اتلغى أمر شراء ${p.symbol}</b> @ ${p.orderPrice || p.entry}\nما اتنفذش خلال ${lim} دقايق — الفلوس اتفكت من الأمر المعلّق وسهم تقدر تشتري بيها سهم تاني.`);
-      }
-      setTimeout(() => apiRefreshPortfolio().catch(() => {}), 2000);
-    } catch (e) {
-      const tries = (p.cancelTries || 0) + 1;
-      await col.updateOne({ _id: p._id }, { $set: { cancelTries: tries } });
-      tg(`⚠️ فشل إلغاء أمر شراء ${p.symbol} (محاولة ${tries}/3): ${String(e.message).split('\n')[0].slice(0, 200)}\nلو لسه معلّق الغيه يدويًا من سهم ← الأوامر.`, 'warn');
-    }
-  }
-}
-
 async function checkPending(col) {
   await checkSelling(col).catch((e) => log('checkSelling: ' + e.message, 'warn'));
   const pend = await col.find({ status: { $in: ['pending', 'unfilled', 'rejected'] } }).sort({ openedAt: -1 }).toArray();
@@ -611,7 +574,6 @@ async function checkPending(col) {
     await col.updateOne({ _id: o._id }, { $set: { status: 'closed', closedAt: new Date(), reason: 'مكررة — نفس الأسهم متابعة في صفقة تانية' } });
     tg(`🧹 ${o.symbol}: شلت صفقة مكررة من المتابعة (من غير بيع) — الأسهم اللي في المحفظة متابعة في صفقة واحدة بس`);
   }
-  await cancelStaleBuys(col).catch((e) => log('cancelStaleBuys: ' + e.message, 'warn'));
   await mergeSameSymbol(col).catch((e) => log('mergeSameSymbol: ' + e.message, 'warn'));
   await adoptUntracked(col).catch((e) => log('adoptUntracked: ' + e.message, 'warn'));
 }
@@ -1102,7 +1064,9 @@ function sizeOrder(sig, quiet) {
   // قراءة صفر للقوة الشرائية بتحصل وصفحة سهم لسه بتحمّل أو بعد بيع على طول (فلوس البيع لسه بتتحسب) — ما نعتمدهاش
   const bp = C.account && C.account.currency === 'USD' && isFinite(C.account.buyingPower) && Number(C.account.buyingPower) > 0 ? Number(C.account.buyingPower) : null;
   let capped = false;
-  if (bp != null && amount > bp * 0.98) { amount = Math.max(bp * 0.98, 0); capped = true; }
+  // نسيب 2% + 2$ للعمولة (عمولة سهم حوالي 1.2–1.3$ للأمر) — وإلا سهم بترفض "Insufficient buying power"
+  const cap = bp != null ? Math.max(bp * 0.98 - 2, 0) : null;
+  if (cap != null && amount > cap) { amount = cap; capped = true; }
   const qty = Math.floor(amount / (C.orderType === 'limit' ? limit : sig.price * 1.01));
   return { limit, amount, qty, capped };
 }
@@ -2007,6 +1971,12 @@ const SahmApi = (() => {
       if (r.code !== 0) throw new Error('الرصيد: ' + (r.msg || r.code));
       return strMsg(r.payload, ['portfolio', 'cashWithdrawable', 'cashAvailable', 'cash', 'amtFrozenTrading']);
     }
+    // أقصى كمية تتشري — سهم نفسها بتحسبها (فيها العمولة والمحجوز)
+    async maxBuy(market, portfolio, symbol, price) {
+      const r = await this._send(T.MaxBuy, 'QueryMaxBuyingPowerRequest', pbEncode([[1, 'str', market], [2, 'str', portfolio], [3, 'str', '3'], [4, 'str', String(price)], [5, 'str', symbol]]));
+      if (r.code !== 0) throw new Error('أقصى كمية: ' + (r.msg || r.code));
+      return strMsg(r.payload, ['positionQty', 'positionStatus', 'longSellQty', 'longBuyQty', 'longBuyBycashQty', 'longBuyMaxQty', 'cashAvailable', 'longBuyingpower']);
+    }
     async positions(market, portfolio) {
       const r = await this._send(T.Position, 'QueryPositionListRequest', pbEncode([[1, 'str', market], [2, 'str', portfolio]]));
       if (r.code !== 0) throw new Error('المراكز: ' + (r.msg || r.code));
@@ -2135,13 +2105,42 @@ async function apiPlaceBuy(sig) {
   if (qty < 1) throw new Error(`المبلغ ${amount.toFixed(2)}$ أقل من سعر سهم واحد (${limit}$)` + (capped ? ` — القوة الشرائية ${C.account && C.account.buyingPower}$` : ''));
   const sess = usSession();
   const info = { symbol, limit, qty, tp, tp1, tps, sl, tpSrc: useSig ? 'signal' : 'settings', mkt: false, session: 'API · ' + sess, sessionOpts: [sess], newFields: [], fillSec: '0', fund: String(C.fundAccount || '') };
+  // 💰 نسأل سهم نفسها: أقصى كمية أقدر أشتريها بالكاش (من غير هامش) بالسعر ده — فيها العمولة والفلوس المحجوزة
+  if (info.fund && !C.dry) {
+    try {
+      const mb = await apiCall((c) => c.maxBuy(apiMkt(), info.fund, symbol, limit));
+      const cashQty = Math.floor(Number(mb.longBuyBycashQty));
+      log(`💰 سهم: أقصى كمية بالكاش ${symbol} @ ${limit} = ${mb.longBuyBycashQty} (كاش متاح ${mb.cashAvailable}$)`);
+      if (isFinite(cashQty)) {
+        if (cashQty < 1) {
+          log(`💰 رصيد غير كافي لشراء ${symbol} — الكاش المتاح ${mb.cashAvailable}$ (فيه فلوس في صفقة تانية أو أوامر معلّقة؟)`, 'warn');
+          return { status: 'rejected', reason: `رصيد غير كافي — الكاش المتاح ${mb.cashAvailable}$`, ...info };
+        }
+        if (info.qty > cashQty) { log(`💰 الكمية اتقصت من ${info.qty} لـ ${cashQty} (حسب سهم)`, 'warn'); info.qty = cashQty; }
+      }
+    } catch (e) { log('أقصى كمية من سهم: ' + e.message + ' — هكمّل بالحساب العادي', 'warn'); }
+  }
   if (C.dry) { log(`🧪 تجربة (API): شراء ${qty} ${symbol} @ ${limit} — ما اتبعتش`); return { status: 'dry-run', ...info }; }
   if (!info.fund) throw new Error('رقم المحفظة مش محفوظ في المنصة');
   const t0 = Date.now();
   try {
-    const id = await apiCall((c) => c.place({ market: apiMkt(), portfolio: info.fund, symbol, qty, price: limit, side: '1', type: '3', ext: true }));
+    let id;
+    // لو سهم رفضت لعدم كفاية القوة الشرائية (العمولة / رصيد اتغير) → نقلل الكمية 7% ونجرب تاني (مرتين بالكتير)
+    for (let tryN = 0; ; tryN++) {
+      try {
+        id = await apiCall((c) => c.place({ market: apiMkt(), portfolio: info.fund, symbol, qty: info.qty, price: limit, side: '1', type: '3', ext: true }));
+        break;
+      } catch (e) {
+        const nq = Math.floor(info.qty * 0.93);
+        if (tryN >= 2 || !/insufficient|buying power|القوة الشرائية/i.test(e.message) || nq < 1) throw e;
+        log(`💰 سهم رفضت ${info.qty} ${symbol} (قوة شرائية مش كفاية) — بجرب ${nq}`, 'warn');
+        info.qty = nq;
+      }
+    }
+    const qty2 = info.qty;
+    if (qty2 !== qty && !tps) info.tp1 = tp1Price(limit, tp, qty2);
     info.orderId = id; info.fillSec = ((Date.now() - t0) / 1000).toFixed(2);
-    log(`🎯 API: أمر شراء ${qty} ${symbol} @ ${limit} — رقم الأمر ${id} (${info.fillSec} ث)`);
+    log(`🎯 API: أمر شراء ${qty2} ${symbol} @ ${limit} — رقم الأمر ${id} (${info.fillSec} ث)`);
     for (const ms of [3000, 8000, 20000]) setTimeout(() => apiRefreshPortfolio().catch(() => {}), ms);
     return { status: 'sent', ...info };
   } catch (e) {
@@ -2397,7 +2396,7 @@ async function handle(sig, Signals) {
     // حتى لو سهم ردّت برفض بنسجّل المركز "rejected" — لو اتضح إنه اتنفذ، فحص التنفيذ هيفتحه ويراقبه عادي
     if (r.status === 'sent' || r.status === 'rejected') await mongoose.connection.collection('botpositions').insertOne({
       symbol: r.symbol, qty: r.qty, entry: r.limit, tp: r.tp, tp1: r.tp1 || null, tps: r.tps || null, sl: r.sl, tpSrc: r.tpSrc, signalId: sig._id,
-      market: C.market === 'SA' ? 'SA' : 'US', status: r.status === 'sent' ? 'pending' : 'rejected', openedAt: new Date(), orderPrice: r.limit, orderId: r.orderId || null });
+      market: C.market === 'SA' ? 'SA' : 'US', status: r.status === 'sent' ? 'pending' : 'rejected', openedAt: new Date(), orderPrice: r.limit });
     await Signals.updateOne({ _id: sig._id }, { $set: { tradeResult: { broker: 'sahm', ...r, at: new Date() } } });
     if (r.status === 'rejected') return tg(`⛔ <b>سهم رفضت أمر الشراء: ${r.symbol}</b>\n${r.reason}\nكمية ${r.qty} | محدد $${r.limit}`, 'warn');
     tg(
