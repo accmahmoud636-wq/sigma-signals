@@ -2145,6 +2145,8 @@ async function cancelStaleBuys(raw, m, pf) {
   const lim = (Number(C.cancelMin) || 5) * 60000;
   for (const o of raw) {
     if (String(o.orderSide) !== '1' || !(Number(o.outstandingQty) > 0) || /^(0|false|n|no)$/i.test(String(o.cancelable)) || staleCancelled.has(o.orderId)) continue;
+    // الأوامر اللي خلصت (مبطل / مرفوض / منفذ / منتهي) سهم بتسيب فيها "الكمية المتبقية" — ما تتلغيش
+    if (/cancel|reject|fill|expire|fail|مبطل|ملغ|مرفوض|منفذ|منته/i.test(String(o.statusDesc || ''))) { staleCancelled.add(o.orderId); continue; }
     const t = /^\d{12,}$/.test(o.entrustTime) ? Number(o.entrustTime) : Date.parse(String(o.entrustTime).replace(' ', 'T') + (/[zZ+]/.test(o.entrustTime) ? '' : '+03:00'));
     if (!isFinite(t) || Date.now() - t < lim) continue;
     staleCancelled.add(o.orderId);
