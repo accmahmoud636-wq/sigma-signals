@@ -461,6 +461,16 @@ async function holdsOf(mkt) {
   const l = pf && pf[mkt] && pf[mkt].queryHoldsList && pf[mkt].queryHoldsList.holdsList;
   return Array.isArray(l) ? l : null;
 }
+// سعر التنفيذ الحقيقي لآخر أمر شراء اتنفذ على السهم (من أوامر اليوم) — أدق من متوسط التكلفة اللي ساعات بيرجع فاضي
+async function execBuyPrice(mkt, sym, since) {
+  const pf = await mongoose.connection.collection('sahmportfolio').findOne({ key: 'sahm' }, { projection: { [`${mkt}.queryTodayOrder`]: 1 } });
+  const l = pf && pf[mkt] && pf[mkt].queryTodayOrder;
+  if (!Array.isArray(l)) return null;
+  const t0 = since ? new Date(since).getTime() - 120000 : 0;
+  const hit = l.filter((o) => String(o.stockCode).toUpperCase() === sym && String(o.entrustBs) === '1' && Number(o.businessAmount) > 0 && Number(o.businessPrice) > 0 && (!o.originalEntrustTime || o.originalEntrustTime >= t0))
+    .sort((a, b) => (b.originalEntrustTime || 0) - (a.originalEntrustTime || 0));
+  return hit.length ? Number(hit[0].businessPrice) : null;
+}
 // أوامر البيع اللي اتبعت: بنتأكد من المحفظة الحقيقية إنها اتنفذت فعلاً قبل ما نقول "اتباع"
 async function pfAt(mkt) {
   const pf = await mongoose.connection.collection('sahmportfolio').findOne({ key: 'sahm' }, { projection: { [`${mkt}.at`]: 1 } });
@@ -537,7 +547,10 @@ async function checkPending(col) {
     if (h && avail > 0) {
       const q = Math.min(avail, Number(p.qty) || avail);
       freeBy[k] -= q;
-      const entry = Number(h.costPrice) || p.entry;
+      // سعر التنفيذ الحقيقي: من الأمر نفسه ← متوسط التكلفة ← (آخر حل) سعر الأمر
+      const ex = await execBuyPrice(p.market, p.symbol, p.openedAt).catch(() => null);
+      const entry = ex || Number(h.costPrice) || p.entry;
+      if (!ex && !(Number(h.costPrice) > 0)) log(`⚠️ ${p.symbol}: ما لقيتش سعر التنفيذ الحقيقي — استخدمت سعر الأمر ${p.entry}`, 'warn');
       // هدف ووقف المؤشر = مستويات ثابتة على الشارت (بيفضلوا زي ما هما) — نسب المنصة بتتحسب من سعر التنفيذ الحقيقي
       const sig = (p.tpSrc === 'signal' || p.tpSrc === 'manual') && p.tp > entry && p.sl > 0 && p.sl < entry;
       const tp = sig ? p.tp : round(entry * (1 + (C.tpPct || 5) / 100)), sl = sig ? p.sl : round(entry * (1 - (C.slPct || 3) / 100));
@@ -2052,6 +2065,22 @@ async function apiCall(fn) {          // لو الاتصال وقع: نفتحه 
   }
 }
 let apiPfWarned = false;
+// ⏱️ أمر شراء ما اتنفذش في خلال 5 دقايق → يتلغى، عشان الكاش ما يفضلش محجوز وسهم تقدر تشتري إشارات جديدة
+const staleCancelled = new Set();
+async function cancelStaleBuys(raw, m, pf) {
+  const lim = (Number(C.cancelMin) || 5) * 60000;
+  for (const o of raw) {
+    if (String(o.orderSide) !== '1' || !(Number(o.outstandingQty) > 0) || String(o.cancelable) === '0' || staleCancelled.has(o.orderId)) continue;
+    const t = /^\d{12,}$/.test(o.entrustTime) ? Number(o.entrustTime) : Date.parse(String(o.entrustTime).replace(' ', 'T') + (/[zZ+]/.test(o.entrustTime) ? '' : '+03:00'));
+    if (!isFinite(t) || Date.now() - t < lim) continue;
+    staleCancelled.add(o.orderId);
+    try {
+      await apiCall((c) => c.cancel(m, pf, o.orderId));
+      log(`⏱️ لغيت أمر شراء ${o.stockCode} (${o.outstandingQty} سهم @ ${o.orderPrice}) — ما اتنفذش في ${Math.round(lim / 60000)} دقايق`, 'warn');
+      tg(`⏱️ <b>اتلغى أمر شراء ${o.stockCode}</b> — ما اتنفذش في ${Math.round(lim / 60000)} دقايق، والكاش رجع متاح`);
+    } catch (e) { staleCancelled.delete(o.orderId); throw e; }
+  }
+}
 async function apiRefreshPortfolio() {
   if (!apiOn() || apiPfBusy) return;
   const pf = String(C.fundAccount || ''); if (!pf) return;
@@ -2075,7 +2104,8 @@ async function apiRefreshPortfolio() {
         entrustPrice: Number(o.orderPrice) || 0, businessAmount: Number(o.executedQty) || 0, businessPrice: Number(o.executedPrice) || 0, totalFee: Math.round(o.fee * 100) / 100,
         originalEntrustTime: tms(o.entrustTime), status: o.orderStatus, statusDesc: o.statusDesc, fundAccount: pf, sessionType: o.sessionType }));
       storeOrders(orders, mk).catch(() => {});
-    } catch (e) { if (!apiPfWarned) { apiPfWarned = true; log('أوامر اليوم من الـ API: ' + e.message, 'warn'); } }
+      cancelStaleBuys(raw, m, pf).catch((e) => log('cancelStaleBuys: ' + e.message, 'warn'));
+    } catch (e) { if (!apiPfWarned) { apiPfWarned = true; log('أوامر اليوم من الـ API: ' + e.message, 'warn'); setTimeout(() => { apiPfWarned = false; }, 10 * 60000); } }
     const set = { [`${mk}.queryHoldsList`]: { holdsList }, [`${mk}.at`]: new Date(), [`${mk}.fund`]: pf,
       // ملخص الحساب من الـ API — بيمسح الأرقام القديمة اللي كانت جاية من المتصفح
       [`${mk}.queryAllAsset`]: { totalCash: cashBook, security: { buyingPower: cashAv, cashCanWithDraw: Number(f.cashWithdrawable || 0), frozen: Number(f.amtFrozenTrading || 0), securityTotalCash: cashBook } },
@@ -2105,6 +2135,13 @@ async function apiPlaceBuy(sig) {
   if (qty < 1) throw new Error(`المبلغ ${amount.toFixed(2)}$ أقل من سعر سهم واحد (${limit}$)` + (capped ? ` — القوة الشرائية ${C.account && C.account.buyingPower}$` : ''));
   const sess = usSession();
   const info = { symbol, limit, qty, tp, tp1, tps, sl, tpSrc: useSig ? 'signal' : 'settings', mkt: false, session: 'API · ' + sess, sessionOpts: [sess], newFields: [], fillSec: '0', fund: String(C.fundAccount || '') };
+  // 🕰️ الإشارة قديمة؟ لو السعر الحالي أوطى من سعر الإشارة بكتير → المستويات (الوقف/الهدف) مبنية على سعر مش موجود
+  const liveNow = await livePrice(symbol).catch(() => null);
+  if (liveNow > 0 && Number(sig.price) > 0 && liveNow < Number(sig.price) * (1 - (C.staleP || 5) / 100)) {
+    const gap = ((1 - liveNow / Number(sig.price)) * 100).toFixed(1);
+    log(`🕰️ ${symbol}: السعر الحالي ${liveNow} أوطى من سعر الإشارة ${sig.price} بـ ${gap}% — الإشارة قديمة، ما اشتريتش`, 'warn');
+    return { status: 'rejected', reason: `إشارة قديمة: السعر الحالي ${liveNow} أوطى من سعر الإشارة ${sig.price} بـ ${gap}%`, ...info };
+  }
   // 💰 نسأل سهم نفسها: أقصى كمية أقدر أشتريها بالكاش (من غير هامش) بالسعر ده — فيها العمولة والفلوس المحجوزة
   if (info.fund && !C.dry) {
     try {
