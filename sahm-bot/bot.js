@@ -2144,7 +2144,7 @@ const staleCancelled = new Set();
 async function cancelStaleBuys(raw, m, pf) {
   const lim = (Number(C.cancelMin) || 5) * 60000;
   for (const o of raw) {
-    if (String(o.orderSide) !== '1' || !(Number(o.outstandingQty) > 0) || String(o.cancelable) === '0' || staleCancelled.has(o.orderId)) continue;
+    if (String(o.orderSide) !== '1' || !(Number(o.outstandingQty) > 0) || /^(0|false|n|no)$/i.test(String(o.cancelable)) || staleCancelled.has(o.orderId)) continue;
     const t = /^\d{12,}$/.test(o.entrustTime) ? Number(o.entrustTime) : Date.parse(String(o.entrustTime).replace(' ', 'T') + (/[zZ+]/.test(o.entrustTime) ? '' : '+03:00'));
     if (!isFinite(t) || Date.now() - t < lim) continue;
     staleCancelled.add(o.orderId);
@@ -2152,7 +2152,11 @@ async function cancelStaleBuys(raw, m, pf) {
       await apiCall((c) => c.cancel(m, pf, o.orderId));
       log(`⏱️ لغيت أمر شراء ${o.stockCode} (${o.outstandingQty} سهم @ ${o.orderPrice}) — ما اتنفذش في ${Math.round(lim / 60000)} دقايق`, 'warn');
       tg(`⏱️ <b>اتلغى أمر شراء ${o.stockCode}</b> — ما اتنفذش في ${Math.round(lim / 60000)} دقايق، والكاش رجع متاح`);
-    } catch (e) { staleCancelled.delete(o.orderId); throw e; }
+    } catch (e) {
+      // "Current status cannot be cancelled" = الأمر اتنفذ/اترفض/اتلغى خلاص — ما نحاولش تاني
+      if (/cannot be cancel|不能撤|无法撤|status/i.test(e.message)) { log(`⏱️ أمر ${o.stockCode} (${o.orderId}) مش قابل للإلغاء (${o.statusDesc || o.orderStatus || 'حالته اتغيرت'}) — سيبته`); continue; }
+      staleCancelled.delete(o.orderId); throw e;
+    }
   }
 }
 async function apiRefreshPortfolio() {
