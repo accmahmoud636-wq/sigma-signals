@@ -7475,7 +7475,8 @@ const PR_CSS=`.pr-sl{width:1280px;height:720px;background:#fff;position:relative
 .pr-lg2{display:flex;flex-direction:column;gap:9px;font-size:14.5px}.pr-lg2 div{display:flex;align-items:center;gap:8px}.pr-lg2 i{width:13px;height:13px;border-radius:4px;display:inline-block}.pr-lg2 span{margin-right:auto;font-weight:800;direction:ltr}
 .pr-cv{height:720px;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;background:radial-gradient(circle at 20% 20%,#f4edff,#fff 55%);border-bottom:14px solid ${PR_C.o}}
 .pr-cv img{height:150px;margin-bottom:34px;mix-blend-mode:multiply}.pr-cv h1{font-size:54px;margin:0;color:${PR_C.p};font-weight:900}.pr-cv h2{font-size:30px;margin:10px 0 0;color:${PR_C.o};font-weight:800}.pr-cv p{font-size:18px;color:#64748b;margin-top:26px}
-.pr-tbs{font-size:13.5px}.pr-tbs th{padding:6px 6px;font-size:13px}.pr-tbs td{padding:4px 6px;white-space:nowrap}.pr-tbs td:not(.n){direction:ltr}.pr-kps{padding:11px 15px}.pr-kps .pr-kv{font-size:27px;margin:4px 0 2px}.pr-kps .pr-kt{font-size:13.5px}.pr-kps .pr-ks{font-size:12px}`;
+.pr-tbs{font-size:13.5px}.pr-tbs th{padding:6px 6px;font-size:13px}.pr-tbx td,.pr-tbx th{padding:4px 2px!important;font-size:11px!important}
+.pr-tbs td{padding:4px 6px;white-space:nowrap}.pr-tbs td:not(.n){direction:ltr}.pr-kps{padding:11px 15px}.pr-kps .pr-kv{font-size:27px;margin:4px 0 2px}.pr-kps .pr-kt{font-size:13.5px}.pr-kps .pr-ks{font-size:12px}`;
 function prFrame(n,tot,title,sub,body,Y,LB,o){ o=o||{}; return `<div class="pr-sl"><div class="pr-hd"><div class="pr-ti">${title}<small>${sub||''}</small></div>${o.brand?`<div style="font-weight:900;color:${PR_C.p};font-size:23px;border:3px solid ${PR_C.o};padding:8px 18px;border-radius:12px">${o.brand}</div>`:`<img class="pr-lg" src="data:image/png;base64,${LOGO_B64}" alt="مخزني">`}</div><div class="pr-bd"><div style="margin:auto 0;width:100%">${body}</div></div><div class="pr-ft"><span>${o.ft||('شركة مخزني للتخزين — الموازنة التقديرية '+Y)}</span><span>${n} / ${tot}</span></div></div>`; }
 // ── جسر الإيرادات (شلال): إجمالي بداية → زيادات → إجمالي نهاية
 function prWater(it,o){
@@ -7907,28 +7908,55 @@ async function b27RevMSave(){ const d=window.B27_RVD; if(d.m.some(x=>x==null)) r
   try{ await dbSet('b27revm_'+d.by,{m:d.m.map(x=>+x),est:d.est}); toast('✓ تم حفظ إيراد '+d.by+' الشهري'); b27ModalClose(); }catch(e){ toast('تعذّر الحفظ','er'); } }
 
 // ══════════════ بوابة الاستثمار — شركة مخزني وشركة تنمية المخازن
-const IP_KEY='invp_v1', IP_Y0=2027, IP_N=10, IP_YRS=Array.from({length:IP_N},(_,i)=>IP_Y0+i);
-let IP=null, IP_BASE={rev:0,pay:0,opex:0,ga:0,dep:0,price:40}, IP_TAB='cost', IP_TMR=null;
+const IP_KEY='invp_v1', IP_Y0=2027, IP_N=15, IP_YRS=Array.from({length:IP_N},(_,i)=>IP_Y0+i);
+let IP=null, IP_BASE={rev:0,pay:0,opex:0,ga:0,dep:0,price:40,othM2:0}, IP_TAB='cost', IP_TMR=null;
 function ipBranch(i,y){ return {n:'فرع جديد '+(i+1),loc:'',land:2000,bp:65,lp:65,fl:4,cs:2000,cf:500,lc:0,y:y,pr:0,occ:0}; }
 function ipGen(n,y0,per){ return Array.from({length:n},(_,i)=>ipBranch(i,y0+Math.floor(i/Math.max(1,per)))); }
 function ipDefaults(){ return {
   sale:{value:30000000,rate:10,start:2027,esc:0,dep:null,life:20,term:25},
-  nrent:{rate:10,esc:0,y1:100,mode:'full',land:0,landEsc:0},
+  nrent:{rate:10,esc:0,y1:100,mode:'full',land:0,landEsc:0,scen:[10,11,12]},
   g:{rev:6,cost:4,price:3},
   ramp:[40,70,90,100],
-  nb:{fixed:450000,vr:12,occ:85,price:0},
+  nb:{mgr:4000,wn:3,wage:1500,allow:1500,oth:0,vr:0,occ:85,price:0},
+  mk:{zakat:2.5},
   tz:{opex:0.8,admin:5,bl:40,fl:10,pref:8,cap:250000000,stake:20},
-  gen:{n:40,y0:2028,per:8},
-  br:ipGen(40,2028,8) }; }
+  gen:{n:40,y0:2028,per:4},
+  br:ipGen(40,2028,4) }; }
 function ipDer(b){ const fp=b.land*b.bp/100, built=fp*b.fl, lease=built*b.lp/100, cL=b.land*b.lc, cS=built*b.cs, cF=lease*b.cf; const cost=cL+cS+cF; return {fp,built,lease,cL,cS,cF,cost,inv:(IP&&IP.nrent&&IP.nrent.mode==='land')?cS+cF:cost}; }
-async function ipLoadBase(){
-  try{ await b27Ensure(); const S=a=>(a||[]).reduce((x,y)=>x+(+y||0),0), M=b27CompMonthly(), P=b27PackData(false), A=P.all;
-    let price=0; try{ const SH=B27_STHID; B27_STHID=[]; const SD=b27StData(); B27_STHID=SH; let w=0,a=0; (SD.groups||[]).forEach(g=>{ const t=g.tot; if(t&&t.price>0&&t.area>0){ w+=t.price*t.area; a+=t.area; } }); price=a?Math.round(w/a):0; }catch(e){}
-    IP_BASE={rev:S(M.rev),pay:S(A.pay),opex:S(A.opex),ga:S(A.ga),dep:S(M.cost)-S(M.pre),price:price||40}; }catch(e){ console.error(e); }
+let IP_EX=[], IP_CAL={}, IP_ERR='';
+function ipLoadEx(){
+  IP_EX=[]; IP_CAL={}; IP_ERR='';
+  try{
+    if(!B27_OUT) B27_OUT=b27Build();
+    const S=a=>(a||[]).reduce((x,y)=>x+(+y||0),0);
+    (B27.branches||[]).forEach(b=>{
+      const us=b27Units(b); let rev=0,ras=0,ars=0,area=0,open=12;
+      us.forEach(u=>{ const r=b27StRaw(u); rev+=r.rev; ras+=r.ras; ars+=r.ars; area+=r.area; if(r.area) open=Math.min(open,r.open); });
+      const m=b27PresModel(b.id,false), lines=(m.IS.opex||[]).map(l=>({id:l.id,lb:l.lb,v:S(l.a)}));
+      const rent=lines.filter(l=>l.id==='opex_rent').reduce((x,l)=>x+l.v,0), opx=lines.filter(l=>l.id!=='opex_rent');
+      const o={id:b.id,lb:b.lb,area,open:area?open:0,occ:ars?ras/ars*100:0,price:ras?rev/ras:0,rentRev:rev,ras,ars,revT:S(m.tot.revenue),pay:S(m.tot.payroll),opx:opx.reduce((x,l)=>x+l.v,0),rent,ga:S(m.tot.ga),lines:opx};
+      if(o.area>0||o.revT>0) IP_EX.push(o); });
+    const mt=IP_EX.filter(x=>x.open===0&&x.area>0&&x.revT>0);
+    if(mt.length){ const A=mt.reduce((x,o)=>x+o.area,0), agg={}; mt.forEach(o=>o.lines.forEach(l=>{ const k=l.id; (agg[k]=agg[k]||{id:k,lb:l.lb,v:0}).v+=l.v; }));
+      IP_CAL={n:mt.length,names:mt.map(o=>o.lb),area:A,price:mt.reduce((x,o)=>x+o.rentRev,0)/Math.max(1,mt.reduce((x,o)=>x+o.ras,0)),occ:mt.reduce((x,o)=>x+o.ras,0)/Math.max(1,mt.reduce((x,o)=>x+o.ars,0))*100,
+        othM2:mt.reduce((x,o)=>x+o.opx,0)/A,payAvg:mt.reduce((x,o)=>x+o.pay,0)/mt.length,rentM2:mt.reduce((x,o)=>x+o.rent,0)/A,revM2:mt.reduce((x,o)=>x+o.revT,0)/A,lines:Object.values(agg).sort((a,b)=>b.v-a.v).map(l=>({id:l.id,lb:l.lb,v:l.v,m2:l.v/A}))};
+      if(IP_CAL.price>0) IP_BASE.price=Math.round(IP_CAL.price*10)/10; IP_BASE.othM2=IP_CAL.othM2; }
+    else IP_ERR='لا توجد فروع قائمة تعمل طوال السنة في الموازنة';
+  }catch(e){ console.error(e); IP_ERR='تعذّر قراءة بيانات الفروع من الموازنة: '+e.message; IP_EX=[]; IP_CAL={}; }
 }
-async function ipLoad(){
+function ipApplyCal(){ if(!IP_CAL.n) return; IP.nb.price=Math.round(IP_CAL.price*10)/10; IP.nb.occ=Math.round(IP_CAL.occ); IP.nb.oth=0; ipSave(); ipRender(); toast('✓ تم اعتماد سعر وإشغال ومصروفات الفروع الناضجة'); }
+function ipBench(id){ const o=IP_EX.find(x=>x.id===id); if(!o||!o.price) return; IP.nb.price=Math.round(o.price*10)/10; IP.nb.occ=Math.round(o.occ)||IP.nb.occ; ipSave(); ipRender(); toast('✓ تم اعتماد سعر وإشغال '+o.lb); }
+function ipBenchBar(){ if(!IP_EX.length) return IP_ERR?`<div class="al al-warn" style="margin-bottom:10px">${esc27(IP_ERR)}</div>`:''; return `<div class="fb" style="gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px"><span style="font-size:12px">اعتمد سعر وإشغال فرع قائم:</span><select class="fi" onchange="ipBench(this.value)"><option value="">— اختر فرعًا —</option>${IP_EX.filter(o=>o.price>0).map(o=>`<option value="${esc27(o.id)}">${esc27(o.lb)} — ${o.price.toFixed(1)} ر.س/م² · إشغال ${o.occ.toFixed(0)}%</option>`).join('')}</select><button class="btn bs bsm" onclick="ipApplyCal()">متوسط الفروع الناضجة${IP_CAL.n?' ('+IP_CAL.price.toFixed(1)+' ر.س · '+IP_CAL.occ.toFixed(0)+'%)':''}</button></div>`; }
+async function ipLoadBase(){
+  try{ await b27Ensure(); if(!B27_OUT) B27_OUT=b27Build(); const S=a=>(a||[]).reduce((x,y)=>x+(+y||0),0), M=b27CompMonthly(), P=b27PackData(false), A=P.all;
+    let price=0, othM2=0; try{ const SH=B27_STHID; B27_STHID=[]; const SD=b27StData(); B27_STHID=SH; let w=0,a=0; (SD.groups||[]).forEach(g=>{ const t=g.tot; if(t&&t.price>0&&t.area>0){ w+=t.price*t.area; a+=t.area; } }); price=a?Math.round(w/a):0; othM2=a?S(A.opex)/a:0; }catch(e){}
+    IP_BASE={rev:S(M.rev),pay:S(A.pay),opex:S(A.opex),ga:S(A.ga),dep:S(M.cost)-S(M.pre),price:price||40,othM2:othM2}; }catch(e){ console.error(e); }
+  ipLoadEx();
+}
+async function ipLoad(){ await ipLoad0(); if(IP&&!IP.ver){ IP.nb.vr=0; IP.ver=2; } }
+async function ipLoad0(){
   if(IP) return; let v=null; try{ v=await dbGet(IP_KEY); }catch(e){}
-  const d=ipDefaults(); IP=(v&&v.sale&&v.br)?Object.assign(d,v,{sale:Object.assign(d.sale,v.sale),nrent:Object.assign(d.nrent,v.nrent||{}),g:Object.assign(d.g,v.g||{}),nb:Object.assign(d.nb,v.nb||{}),tz:Object.assign(d.tz,v.tz||{}),gen:Object.assign(d.gen,v.gen||{})}):d;
+  const d=ipDefaults(); IP=(v&&v.sale&&v.br)?Object.assign(d,v,{sale:Object.assign(d.sale,v.sale),nrent:Object.assign(d.nrent,v.nrent||{}),g:Object.assign(d.g,v.g||{}),nb:Object.assign(d.nb,v.nb||{}),tz:Object.assign(d.tz,v.tz||{}),gen:Object.assign(d.gen,v.gen||{}),mk:Object.assign(d.mk,v.mk||{})}):d;
 }
 function ipSave(){ clearTimeout(IP_TMR); IP_TMR=setTimeout(()=>{ dbSet(IP_KEY,IP).catch(()=>toast('تعذّر حفظ البيانات','er')); },500); }
 function ipSet(path,v){ const p=path.split('.'); let o=IP; for(let i=0;i<p.length-1;i++) o=o[p[i]]; const k=p[p.length-1]; o[k]=(v===''||v==null)?(k==='dep'?null:0):+v; ipSave(); ipRender(); }
@@ -7941,19 +7969,19 @@ function ipApplyAll(){ const u=window.IP_UNI||{}; IP.br.forEach(b=>{ ['land','bp
 function ipUni(k,v){ window.IP_UNI=window.IP_UNI||{}; window.IP_UNI[k]=v; }
 
 // ── النموذج الحسابي: 2027 → 2036
-function ipModel(){
+function ipModel(rt){ const RS=rt==null?null:+rt;
   const Y=IP_YRS, n=Y.length, B=IP_BASE, z=()=>Array(n).fill(0), g=IP.g, S=IP.sale, NR=IP.nrent, NB=IP.nb, T=IP.tz, ramp=IP.ramp;
-  const R={Y,ex:{rev:z(),pay:z(),opex:z(),ga:z(),dep:z(),dep0:z()},saleRent:z(),saleAssets:z(),nrev:z(),ncost:z(),nrent:z(),ncapex:z(),nassets:z(),nland:z(),nbl:z(),nfit:z(),ncnt:z(),ndeliv:z()};
+  const R={Y,ex:{rev:z(),pay:z(),opex:z(),ga:z(),dep:z(),dep0:z()},saleRent:z(),saleAssets:z(),nrev:z(),ncost:z(),npay:z(),nopx:z(),nrent:z(),ncapex:z(),nassets:z(),nland:z(),nbl:z(),nfit:z(),ncnt:z(),ndeliv:z()};
   const depRem=S.dep!=null?S.dep:B.dep;
   for(let i=0;i<n;i++){ const gr=Math.pow(1+g.rev/100,i), gc=Math.pow(1+g.cost/100,i), on=Y[i]>=S.start;
     R.ex.rev[i]=B.rev*gr; R.ex.pay[i]=B.pay*gc; R.ex.opex[i]=B.opex*gc; R.ex.ga[i]=B.ga*gc; R.ex.dep0[i]=B.dep; R.ex.dep[i]=Math.max(0,B.dep-(on?depRem:0));
-    R.saleRent[i]=on?S.value*S.rate/100*Math.pow(1+S.esc/100,Y[i]-S.start):0; R.saleAssets[i]=on?S.value:0; }
+    R.saleRent[i]=on?S.value*(RS==null?S.rate:RS)/100*Math.pow(1+S.esc/100,Y[i]-S.start):0; R.saleAssets[i]=on?S.value:0; }
   const per=IP.br.map(b=>{ const d=ipDer(b), price=b.pr||NB.price||B.price||40, stab=(b.occ||NB.occ)/100, rev=z(), cost=z(), rent=z();
     for(let i=0;i<n;i++){ const age=Y[i]-b.y; if(Y[i]===Math.max(b.y-1,IP_Y0)) R.ncapex[i]+=d.inv;
-      if(age>=0){ const occ=stab*(ramp[Math.min(age,3)]||0)/100; rev[i]=d.lease*occ*price*12*Math.pow(1+g.price/100,i); cost[i]=NB.fixed*Math.pow(1+g.cost/100,i)+NB.vr/100*rev[i];
-        rent[i]=NR.rate/100*d.inv*Math.pow(1+NR.esc/100,age)*(age===0?NR.y1/100:1);
-        if(NR.mode==='land') R.nland[i]+=NR.land*b.land*Math.pow(1+NR.landEsc/100,age);
-        R.nassets[i]+=d.inv; R.nbl[i]+=d.cS; R.nfit[i]+=d.cF; R.ncnt[i]++; if(age===0) R.ndeliv[i]++; R.nrev[i]+=rev[i]; R.ncost[i]+=cost[i]; R.nrent[i]+=rent[i]; } }
+      if(age>=0){ const occ=stab*(ramp[Math.min(age,3)]||0)/100; rev[i]=d.lease*occ*price*12*Math.pow(1+g.price/100,i); const gcI=Math.pow(1+g.cost/100,i), pay=12*(NB.mgr+NB.wn*NB.wage+(1+NB.wn)*NB.allow)*gcI; cost[i]=pay+(NB.oth||IP_BASE.othM2||0)*d.lease*gcI+NB.vr/100*rev[i];
+        rent[i]=(RS==null?NR.rate:RS)/100*d.inv*Math.pow(1+NR.esc/100,age)*(age===0?NR.y1/100:1);
+        if(NR.mode==='land') R.nland[i]+=NR.land*Math.pow(1+NR.landEsc/100,Math.floor(age/5));
+        R.nassets[i]+=d.inv; R.nbl[i]+=d.cS; R.nfit[i]+=d.cF; R.ncnt[i]++; if(age===0) R.ndeliv[i]++; R.nrev[i]+=rev[i]; R.ncost[i]+=cost[i]; R.npay[i]+=pay; R.nopx[i]+=cost[i]-pay; R.nrent[i]+=rent[i]; } }
     return {b,d,price,stab,rev,cost,rent}; });
   R.per=per;
   // تنمية المخازن
@@ -7965,12 +7993,14 @@ function ipModel(){
     T0.rent[i]=rent; T0.opex[i]=opex; T0.admin[i]=admin; T0.dep[i]=dep; T0.net[i]=net; T0.cash[i]=cash; T0.pref[i]=pref; T0.surplus[i]=cash-pref; T0.cov[i]=pref?cash/pref:0; T0.assets[i]=assets; T0.capex[i]=capex; T0.cum[i]=cum; T0.yoc[i]=assets?rent/assets*100:0; }
   R.tz=T0;
   // مخزني
-  const M0={rev:z(),opEx:z(),opNew:z(),ebitdar:z(),rentEx:z(),rentNew:z(),ebitda:z(),dep:z(),net:z(),margin:z(),cov:z(),noDeal:z(),rentPct:z(),share:z(),netAll:z(),netRent:z(),rentLand:z(),stakeCap:IP.tz.stake/100*IP.tz.cap};
-  for(let i=0;i<n;i++){ M0.rev[i]=R.ex.rev[i]+R.nrev[i]; M0.opEx[i]=R.ex.pay[i]+R.ex.opex[i]+R.ex.ga[i]; M0.opNew[i]=R.ncost[i]; M0.ebitdar[i]=M0.rev[i]-M0.opEx[i]-M0.opNew[i];
-    M0.rentEx[i]=R.saleRent[i]; M0.rentNew[i]=R.nrent[i]; M0.rentLand[i]=R.nland[i]; M0.ebitda[i]=M0.ebitdar[i]-M0.rentEx[i]-M0.rentNew[i]-M0.rentLand[i]; M0.dep[i]=R.ex.dep[i]; M0.net[i]=M0.ebitda[i]-M0.dep[i];
-    M0.margin[i]=M0.rev[i]?M0.net[i]/M0.rev[i]*100:0; const rt=M0.rentEx[i]+M0.rentNew[i]+M0.rentLand[i]; M0.cov[i]=rt?M0.ebitdar[i]/rt:0; M0.rentPct[i]=M0.rev[i]?rt/M0.rev[i]*100:0;
+  const M0={rev:z(),opEx:z(),opNew:z(),opPay:z(),opOpx:z(),ebitdar:z(),rentEx:z(),rentNew:z(),ebitda:z(),dep:z(),net:z(),margin:z(),cov:z(),noDeal:z(),rentPct:z(),share:z(),netAll:z(),netRent:z(),rentLand:z(),brx:z(),ga:z(),pbz:z(),zak:z(),nbr:z(),stakeCap:IP.tz.stake/100*IP.tz.cap};
+  for(let i=0;i<n;i++){ const zk=IP.mk.zakat/100; M0.rev[i]=R.ex.rev[i]+R.nrev[i]; M0.opEx[i]=R.ex.pay[i]+R.ex.opex[i]+R.ex.ga[i]; M0.opNew[i]=R.ncost[i]; M0.opPay[i]=R.npay[i]; M0.opOpx[i]=R.nopx[i];
+    M0.brx[i]=R.ex.pay[i]+R.ex.opex[i]+R.ncost[i]; M0.ga[i]=R.ex.ga[i]; M0.ebitdar[i]=M0.rev[i]-M0.brx[i]-M0.ga[i];
+    M0.dep[i]=R.ex.dep[i]; M0.pbz[i]=M0.ebitdar[i]-M0.dep[i]; M0.zak[i]=Math.max(0,M0.pbz[i])*zk; M0.nbr[i]=M0.pbz[i]-M0.zak[i];
+    M0.rentEx[i]=R.saleRent[i]; M0.rentNew[i]=R.nrent[i]; M0.rentLand[i]=R.nland[i]; const rt=M0.rentEx[i]+M0.rentNew[i]+M0.rentLand[i];
+    M0.ebitda[i]=M0.ebitdar[i]-rt; M0.net[i]=M0.nbr[i]-rt; M0.margin[i]=M0.rev[i]?M0.net[i]/M0.rev[i]*100:0; M0.cov[i]=rt?M0.ebitdar[i]/rt:0; M0.rentPct[i]=M0.rev[i]?rt/M0.rev[i]*100:0;
     M0.share[i]=IP.tz.stake/100*T0.net[i]; M0.netAll[i]=M0.net[i]+M0.share[i]; M0.netRent[i]=rt-IP.tz.stake/100*T0.cash[i];
-    M0.noDeal[i]=R.ex.rev[i]-M0.opEx[i]-R.ex.dep0[i]; }
+    const nd=R.ex.rev[i]-M0.opEx[i]-R.ex.dep0[i]; M0.noDeal[i]=nd-Math.max(0,nd)*zk; }
   R.mk=M0; R.depRem=depRem; return R;
 }
 
@@ -7984,11 +8014,19 @@ function ipBar(){ const m=ipModel(), n=IP.br.length, tc=ipSum(IP.br.map(b=>ipDer
 
 
 function ipMkRows(R,K){
-  return [{h:'الإيرادات'},{lb:'إيراد الفروع القائمة',v:R.ex.rev},{lb:'إيراد الفروع الجديدة',v:R.nrev},{lb:'إجمالي الإيرادات',v:K.rev,b:1},
-   {h:'تكاليف التشغيل (قبل الإيجار)'},{lb:'تكاليف الفروع القائمة (رواتب وتشغيل وعمومية)',v:K.opEx},{lb:'تكاليف الفروع الجديدة',v:K.opNew},{lb:'الأرباح قبل الإيجار والإهلاك',v:K.ebitdar,b:1},
-   {h:'الإيجار لتنمية المخازن'},{lb:'إيجار الفروع القائمة',v:K.rentEx},{lb:'إيجار الفروع الجديدة (لتنمية المخازن)',v:K.rentNew},{lb:'إيجار الأرض (لمالك الأرض)',v:K.rentLand},{lb:'الأرباح قبل الإهلاك',v:K.ebitda,b:1},
-   {lb:'الإهلاك',v:K.dep},{lb:'صافي ربح التشغيل (قبل الزكاة والضريبة)',v:K.net,b:1},{lb:'حصة مخزني في أرباح تنمية المخازن ('+IP.tz.stake+'%)',v:K.share},{lb:'صافي الربح شاملًا الحصة',v:K.netAll,b:1},{lb:'هامش صافي الربح',v:K.margin,p:1},{lb:'الإيجار % من الإيراد',v:K.rentPct,p:1},{lb:'تغطية الإيجار (الأرباح قبل الإيجار ÷ الإيجار)',v:K.cov,x:1},{lb:'الإيجار الفعلي بعد استرداد حصته من التوزيعات',v:K.netRent},
-   {h:'للمقارنة'},{lb:'صافي ربح الفروع القائمة بدون الصفقة',v:K.noDeal}];
+  const rt=K.rentEx.map((v,i)=>v+K.rentNew[i]+K.rentLand[i]);
+  const sh=(k)=>{ const T=IP_EX.reduce((a,o)=>a+k(o),0); return T>0?IP_EX.map(o=>({o,w:k(o)/T})).filter(x=>x.w>0):null; };
+  const revSh=sh(o=>o.revT), costSh=sh(o=>o.pay+o.opx+o.rent);
+  const exRev=revSh?revSh.map(x=>({lb:'إيراد فرع '+x.o.lb,v:R.ex.rev.map(v=>v*x.w)})):[{lb:'إيراد الفروع القائمة',v:R.ex.rev}];
+  const exCost=costSh?costSh.map(x=>({lb:'رواتب ومصروفات فرع '+x.o.lb,v:R.ex.pay.map((v,i)=>(v+R.ex.opex[i])*x.w)})):[{lb:'رواتب ومصروفات الفروع القائمة',v:R.ex.pay.map((v,i)=>v+R.ex.opex[i])}];
+  return [{h:'الإيرادات'},...exRev,{lb:'إيراد الفروع الجديدة',v:R.nrev},{lb:'إجمالي الإيرادات',v:K.rev,b:1},
+   {h:'مصروفات تشغيل الفروع'},...exCost,{lb:'رواتب الفروع الجديدة (مدير وعمال وبدلات)',v:K.opPay},{lb:'مصروفات تشغيل الفروع الجديدة (كهرباء وتأمين وأخرى)',v:K.opOpx},{lb:'إجمالي مصروفات تشغيل الفروع',v:K.brx,b:1},
+   {lb:'الربح بعد مصروفات الفروع',v:K.rev.map((v,i)=>v-K.brx[i]),b:1},
+   {h:'المصروفات العمومية والإدارية والإهلاك'},{lb:'المصروفات العمومية والإدارية',v:K.ga},{lb:'الإهلاك',v:K.dep},{lb:'الربح قبل الزكاة (قبل الإيجارات)',v:K.pbz,b:1},{lb:'الزكاة ('+IP.mk.zakat+'%)',v:K.zak},{lb:'صافي الربح قبل الإيجارات',v:K.nbr,b:1},
+   {h:'الإيجارات'},{lb:'إيجار تنمية المخازن — الفروع القائمة',v:K.rentEx},{lb:'إيجار تنمية المخازن — الفروع الجديدة',v:K.rentNew},{lb:'إيجار الأرض (لمالك الأرض)',v:K.rentLand},{lb:'إجمالي الإيجارات',v:rt,b:1},
+   {lb:'صافي الربح بعد الإيجارات',v:K.net,b:1},{lb:'حصة مخزني في أرباح تنمية المخازن ('+IP.tz.stake+'%)',v:K.share},{lb:'الصافي النهائي شاملًا الحصة',v:K.netAll,b:1},
+   {h:'مؤشرات'},{lb:'هامش صافي الربح بعد الإيجارات',v:K.margin,p:1},{lb:'الإيجارات % من الإيراد',v:K.rentPct,p:1},{lb:'تغطية الإيجار (الربح قبل الإيجار والإهلاك ÷ الإيجار)',v:K.cov,x:1},{lb:'الإيجار الفعلي بعد استرداد حصته من التوزيعات',v:K.netRent},
+   {h:'للمقارنة'},{lb:'صافي ربح الفروع القائمة بدون الصفقة (بعد الزكاة)',v:K.noDeal}];
 }
 function ipTzRows(R,T){
   return [{h:'الإيرادات'},{lb:'إيجار الفروع القائمة (من مخزني)',v:R.saleRent},{lb:'إيجار الفروع الجديدة (من مخزني)',v:R.nrent},{lb:'إجمالي الإيرادات',v:T.rent,b:1},
@@ -8008,33 +8046,52 @@ function ipTabCost(){
   <div class="fb" style="gap:6px;align-items:flex-end;flex-wrap:wrap;margin-bottom:12px;padding:8px;border:1px dashed var(--border,#444);border-radius:8px"><span style="font-size:11px;color:var(--faint)">قيم موحّدة لكل الفروع:</span>${uin('land','الأرض م²')}${uin('bp','البناء %',64)}${uin('lp','التأجير %',64)}${uin('fl','الأدوار',58)}${uin('cs','تشييد/م²')}${uin('cf','فرش/م²')}${uin('lc','سعر الأرض/م²',92)}<button class="btn bs bsm" onclick="ipApplyAll()">تطبيق على الكل</button></div>
   <div class="tw" style="max-height:560px;overflow:auto"><table><thead><tr><th>#</th><th>الفرع</th><th>الموقع</th><th>الأرض م²</th><th>البناء %</th><th>التأجير %</th><th>الأدوار</th><th>تشييد/م² مبنى</th><th>فرش/م² مؤجَّر</th><th>سعر الأرض/م²</th><th>سنة التشغيل</th><th>المبنى م²</th><th>المؤجَّر م²</th><th>التكلفة</th><th></th></tr></thead><tbody>${rows}<tr style="font-weight:800;background:rgba(120,120,160,.12)"><td colspan="11">الإجمالي (${IP.br.length} فرع)</td><td>${f(tc.b)}</td><td>${f(tc.l)}</td><td>${f(tc.c)}</td><td></td></tr></tbody></table></div></div>`; }
 
+
+function ipTabEx(){
+  const E=IP_EX, C=IP_CAL; if(!E.length) return `<div class="card"><div class="ct">🏢 الفروع القائمة</div><div class="al al-warn">${esc27(IP_ERR||'لا توجد بيانات فروع في الموازنة')}</div></div>`;
+  const T=E.reduce((a,o)=>({area:a.area+o.area,rev:a.rev+o.revT,pay:a.pay+o.pay,opx:a.opx+o.opx,rent:a.rent+o.rent}),{area:0,rev:0,pay:0,opx:0,rent:0});
+  const kp=`<div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px">${ipKpi('🏢','عدد الفروع',E.length,'منها ناضجة '+(C.n||0))}${ipKpi('📐','المساحة المؤجَّرة',f(T.area)+' م²','')}${ipKpi('💰','إيراد '+B27_YEAR,f(T.rev),'إيراد/م² '+f(T.area?T.rev/T.area:0),'#16a34a')}${ipKpi('🧾','مصروفات التشغيل/م²',C.n?f(C.othM2):'—','متوسط الفروع الناضجة بدون الإيجار','#f59e0b')}</div>`;
+  const row=o=>{ const cost=o.pay+o.opx+o.rent, pr=o.revT-cost; return `<tr><td style="font-weight:700">${esc27(o.lb)}${o.open>0?' <span style="font-size:10px;color:#f59e0b">(جديد — يبدأ شهر '+(o.open+1)+')</span>':''}</td><td>${f(o.area)}</td><td>${o.price?o.price.toFixed(1):'—'}</td><td>${o.occ?o.occ.toFixed(0)+'%':'—'}</td><td>${f(o.revT)}</td><td>${f(o.pay)}</td><td>${f(o.opx)}</td><td>${f(o.rent)}</td><td style="font-weight:700;${pr<0?'color:#dc2626':''}">${f(pr)}</td><td>${o.revT?(pr/o.revT*100).toFixed(0)+'%':'—'}</td><td>${o.area?f(o.opx/o.area):'—'}</td></tr>`; };
+  const tr=`<tr style="font-weight:800;background:rgba(120,120,160,.12)"><td>الإجمالي</td><td>${f(T.area)}</td><td></td><td></td><td>${f(T.rev)}</td><td>${f(T.pay)}</td><td>${f(T.opx)}</td><td>${f(T.rent)}</td><td>${f(T.rev-T.pay-T.opx-T.rent)}</td><td>${T.rev?((T.rev-T.pay-T.opx-T.rent)/T.rev*100).toFixed(0)+'%':'—'}</td><td>${T.area?f(T.opx/T.area):'—'}</td></tr>`;
+  const tb=`<div class="card"><div class="ct">🏢 الفروع القائمة — من موازنة ${B27_YEAR}</div>${kp}<div class="tw"><table><thead><tr><th>الفرع</th><th>المساحة م²</th><th>سعر المتر/شهر</th><th>الإشغال</th><th>الإيراد</th><th>الرواتب</th><th>مصروفات التشغيل (بدون إيجار)</th><th>إيجار المستودع</th><th>الربح بعد مصروفات الفرع</th><th>الهامش</th><th>مصروفات/م²</th></tr></thead><tbody>${E.map(row).join('')}${tr}</tbody></table></div><div style="font-size:11px;color:var(--faint);margin-top:6px">قبل المصروفات العمومية والإهلاك. الفروع المكتوب عليها «جديد» تبدأ خلال ${B27_YEAR} فإيرادها جزئي.</div></div>`;
+  const ids=[]; E.forEach(o=>o.lines.forEach(l=>{ if(!ids.find(x=>x.id===l.id)) ids.push({id:l.id,lb:l.lb}); }));
+  ids.forEach(x=>x.t=E.reduce((a,o)=>a+((o.lines.find(l=>l.id===x.id)||{}).v||0),0)); ids.sort((a,b)=>b.t-a.t);
+  const lt=`<div class="card"><div class="ct">🧾 بنود مصروفات التشغيل لكل فرع (الأعلى قيمة أولًا)</div><div class="tw"><table><thead><tr><th>البند</th>${E.map(o=>`<th>${esc27(o.lb)}</th>`).join('')}<th>الإجمالي</th><th>ر.س/م² (الناضجة)</th></tr></thead><tbody>${ids.filter(x=>x.t>0).map(x=>{ const cl=(C.lines||[]).find(l=>l.id===x.id); return `<tr><td>${esc27(x.lb)}</td>${E.map(o=>`<td>${f(((o.lines.find(l=>l.id===x.id)||{}).v)||0)}</td>`).join('')}<td style="font-weight:700">${f(x.t)}</td><td>${cl?f(cl.m2):'—'}</td></tr>`; }).join('')}</tbody></table></div></div>`;
+  const NB=IP.nb, build=12*(NB.mgr+NB.wn*NB.wage+(1+NB.wn)*NB.allow);
+  const cal=C.n?`<div class="card"><div class="ct">🎯 ما يُستخدم للفروع الجديدة</div><div style="line-height:2;font-size:13px">• متوسط الفروع الناضجة (${C.names.map(esc27).join('، ')}): سعر المتر <b>${C.price.toFixed(1)}</b> ر.س/شهر، إشغال <b>${C.occ.toFixed(0)}%</b>، إيراد <b>${f(C.revM2)}</b> ر.س/م²/سنة.<br>• مصروفات التشغيل بدون إيجار ورواتب: <b>${f(C.othM2)}</b> ر.س/م²/سنة، وتُستخدم لحساب الكهرباء والتأمين والصيانة والنظافة وغيرها للفرع الجديد (تُعدَّل من تاب الإيراد).<br>• رواتب الفرع في الموازنة تتوسط <b>${f(C.payAvg)}</b> ر.س/سنة للفرع، مقابل <b>${f(build)}</b> في بناء التكلفة الذي كتبته (مدير + ${NB.wn} عمال + بدلات) — راجع الفرق.</div><div style="margin-top:8px"><button class="btn bp bsm" onclick="ipApplyCal()">اعتماد سعر وإشغال المتوسط للفروع الجديدة</button></div></div>`:'';
+  return tb+lt+cal; }
+function ipOpCard(){ const NB=IP.nb, pay=12*(NB.mgr+NB.wn*NB.wage+(1+NB.wn)*NB.allow), m2=NB.oth||IP_BASE.othM2||0, b0=IP.br[0]?ipDer(IP.br[0]):{lease:3380}, opx=m2*b0.lease;
+  const fl=(lb,k,v,w,h)=>`<div><label style="font-size:11px;color:var(--faint)">${lb}</label><br>${ipIn('nb.'+k,v,w||90)}${h?`<div style="font-size:10.5px;color:var(--faint)">${h}</div>`:''}</div>`;
+  return `<div style="border:1px dashed var(--border,#555);border-radius:10px;padding:10px 12px;margin-bottom:12px"><div style="font-weight:800;margin-bottom:8px">👷 تكلفة تشغيل الفرع الجديد (تظهر في قائمة دخل مخزني)</div><div class="fb" style="gap:10px;align-items:flex-start;flex-wrap:wrap">${fl('راتب مدير الفرع/شهر','mgr',NB.mgr)}${fl('عدد العمال','wn',NB.wn,70)}${fl('راتب العامل/شهر','wage',NB.wage)}${fl('إقامة وتأمين وبدلات لكل موظف/شهر','allow',NB.allow,110,'تُحسب على المدير والعمال')}${fl('مصروفات أخرى ر.س/م² مؤجَّر/سنة','oth',NB.oth||'',110,'فارغ = المتوسط من الموازنة: '+f(IP_BASE.othM2||0))}${fl('مصروفات متغيرة % من الإيراد','vr',NB.vr,80,'تسويق وعمولات إن وُجدت')}</div><div style="font-size:12px;margin-top:8px;line-height:1.9">الرواتب والبدلات: <b>${f(pay)}</b> ر.س/سنة (${f(pay/12)} شهريًا) · الكهرباء والتأمين والمصروفات الأخرى: <b>${f(opx)}</b> ر.س/سنة للفرع النموذجي · الإجمالي <b>${f(pay+opx)}</b> ر.س/سنة قبل الإيجار.</div></div>`; }
 function ipTabRev(){
   const m=ipModel(), NB=IP.nb, R=m, price0=NB.price||IP_BASE.price;
   const rows=m.per.map((p,i)=>{ const b=p.b, stabRev=p.d.lease*p.stab*p.price*12; return `<tr><td>${i+1}</td><td>${esc27(b.n)}</td><td>${b.y}</td><td>${f(p.d.lease)}</td><td><input class="fi" type="number" step="any" style="width:74px" placeholder="${price0}" value="${b.pr||''}" onchange="ipBr(${i},'pr',this.value)"></td><td><input class="fi" type="number" step="any" style="width:66px" placeholder="${NB.occ}" value="${b.occ||''}" onchange="ipBr(${i},'occ',this.value)"></td><td style="font-weight:700">${f(stabRev)}</td></tr>`; }).join('');
   const Y=R.Y, yr=(lb,v,x)=>({lb,v,nt:x});
   return `<div class="card"><div class="ct">💰 إيراد الفروع الجديدة — سعر المتر ونسبة الإشغال</div>
   <div style="font-size:11.5px;color:var(--faint);line-height:1.9;margin-bottom:10px">الإيراد السنوي للفرع = المساحة المؤجَّرة × نسبة الإشغال × سعر المتر الشهري × 12. الإشغال يبدأ بنسبة من الإشغال المستقر ويصعد تدريجيًا. اترك خانة السعر أو الإشغال فارغة لاستخدام القيمة العامة. أرقام الفروع القائمة تُقرأ من الموازنة (متوسط سعر المتر فيها: <b>${f(IP_BASE.price)}</b> ر.س/م²/شهر).</div>
-  <div class="fb" style="gap:10px;align-items:flex-end;flex-wrap:wrap;margin-bottom:12px"><div><label style="font-size:11px;color:var(--faint)">سعر المتر الشهري (عام)</label><br>${ipIn('nb.price',NB.price||'',100,'')}</div><div><label style="font-size:11px;color:var(--faint)">الإشغال المستقر %</label><br>${ipIn('nb.occ',NB.occ,80)}</div><div><label style="font-size:11px;color:var(--faint)">نمو السعر سنويًا %</label><br>${ipIn('g.price',IP.g.price,80)}</div>${IP.ramp.map((r,i)=>`<div><label style="font-size:11px;color:var(--faint)">${i<3?'السنة '+(i+1):'السنة 4+'} (% من المستقر)</label><br><input class="fi" type="number" style="width:84px" value="${r}" onchange="ipSetR(${i},this.value)"></div>`).join('')}<div><label style="font-size:11px;color:var(--faint)">تشغيل ثابت/فرع/سنة</label><br>${ipIn('nb.fixed',NB.fixed,100)}</div><div><label style="font-size:11px;color:var(--faint)">تشغيل متغير % من الإيراد</label><br>${ipIn('nb.vr',NB.vr,80)}</div></div>
+  ${ipBenchBar()}<div class="fb" style="gap:10px;align-items:flex-end;flex-wrap:wrap;margin-bottom:12px"><div><label style="font-size:11px;color:var(--faint)">سعر المتر الشهري (عام)</label><br>${ipIn('nb.price',NB.price||'',100,'')}</div><div><label style="font-size:11px;color:var(--faint)">الإشغال المستقر %</label><br>${ipIn('nb.occ',NB.occ,80)}</div><div><label style="font-size:11px;color:var(--faint)">نمو السعر سنويًا %</label><br>${ipIn('g.price',IP.g.price,80)}</div>${IP.ramp.map((r,i)=>`<div><label style="font-size:11px;color:var(--faint)">${i<3?'السنة '+(i+1):'السنة 4+'} (% من المستقر)</label><br><input class="fi" type="number" style="width:84px" value="${r}" onchange="ipSetR(${i},this.value)"></div>`).join('')}</div>${ipOpCard()}
   <div class="tw" style="max-height:340px;overflow:auto"><table><thead><tr><th>#</th><th>الفرع</th><th>سنة التشغيل</th><th>المؤجَّر م²</th><th>سعر المتر/شهر</th><th>الإشغال المستقر %</th><th>الإيراد السنوي المستقر</th></tr></thead><tbody>${rows}</tbody></table></div></div>
-  <div class="card"><div class="ct">📅 إيراد وتكاليف الفروع الجديدة بالسنوات</div>${ipStmt([{lb:'عدد الفروع العاملة',v:R.ncnt,nt:1},{lb:'إيراد الفروع الجديدة',v:R.nrev,b:1},{lb:'تكاليف تشغيل الفروع الجديدة (قبل الإيجار)',v:R.ncost},{lb:'الأرباح قبل الإيجار',v:R.nrev.map((v,i)=>v-R.ncost[i]),b:1}],R,false)}</div>`; }
+  <div class="card"><div class="ct">📅 إيراد وتكاليف الفروع الجديدة بالسنوات</div>${ipStmt([{lb:'عدد الفروع العاملة',v:R.ncnt,nt:1},{lb:'إيراد الفروع الجديدة',v:R.nrev,b:1},{lb:'رواتب الفروع الجديدة',v:R.npay},{lb:'مصروفات تشغيل الفروع الجديدة',v:R.nopx},{lb:'إجمالي تكاليف التشغيل (قبل الإيجار)',v:R.ncost},{lb:'الأرباح قبل الإيجار',v:R.nrev.map((v,i)=>v-R.ncost[i]),b:1}],R,false)}</div>`; }
 
 function ipTabDeal(){
   const m=ipModel(), S=IP.sale, NR=IP.nrent, T=IP.tz, G=IP.g, rent0=S.value*S.rate/100, i0=Math.max(0,S.start-IP_Y0), K=m.mk;
   const fld=(lb,path,v,w,hint)=>`<div style="margin-bottom:8px"><label style="font-size:11.5px;color:var(--faint)">${lb}</label><br>${ipIn(path,v,w||130)}${hint?`<div style="font-size:10.5px;color:var(--faint)">${hint}</div>`:''}</div>`;
   return `<div class="g2" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px">
-  <div class="card"><div class="ct">🤝 بيع الفروع القائمة وإعادة تأجيرها</div>${fld('قيمة البيع (التكلفة الدفترية) ر.س','sale.value',S.value,150)}${fld('الإيجار السنوي % من القيمة (ثابت)','sale.rate',S.rate,90)}${fld('سنة بدء الإيجار','sale.start',S.start,90)}${fld('مدة عقد الإيجار (سنة)','sale.term',S.term,90,'النموذج يعرض '+IP_N+' سنوات من مدة العقد')}${fld('زيادة الإيجار السنوية %','sale.esc',S.esc,90)}${fld('الإهلاك السنوي الملغى بعد البيع','sale.dep',S.dep==null?'':S.dep,130,'فارغ = إهلاك الفروع القائمة بموازنة 2027 ('+f(IP_BASE.dep)+')')}${fld('العمر الإنتاجي للأصول المباعة (سنة) عند تنمية المخازن','sale.life',S.life,90)}
+  <div class="card"><div class="ct">🤝 بيع الفروع القائمة وإعادة تأجيرها</div>${fld('قيمة البيع (التكلفة الدفترية) ر.س','sale.value',S.value,150)}${fld('الإيجار السنوي % من القيمة (ثابت)','sale.rate',S.rate,90)}${fld('سنة بدء الإيجار','sale.start',S.start,90)}${fld('مدة عقد الإيجار (سنة)','sale.term',S.term,90,'النموذج يعرض '+IP_N+' سنة من مدة العقد')}${fld('زيادة الإيجار السنوية %','sale.esc',S.esc,90)}${fld('الإهلاك السنوي الملغى بعد البيع','sale.dep',S.dep==null?'':S.dep,130,'فارغ = إهلاك الفروع القائمة بموازنة 2027 ('+f(IP_BASE.dep)+')')}${fld('العمر الإنتاجي للأصول المباعة (سنة) عند تنمية المخازن','sale.life',S.life,90)}
    <div class="al al-info" style="margin-top:6px">الإيجار السنوي: <b>${f(rent0)}</b> ر.س ← مقابل إهلاك ملغى <b>${f(m.depRem)}</b>. أثر الصفقة على صافي ربح مخزني في ${IP_YRS[i0]}: <b>${f(-m.saleRent[i0]+(m.ex.dep0[i0]-m.ex.dep[i0]))}</b> ر.س (قبل أي وفر في الفوائد).</div></div>
-  <div class="card"><div class="ct">🏗️ إيجار الفروع الجديدة</div><div style="margin-bottom:8px"><label style="font-size:11.5px;color:var(--faint)">نظام الإيجار</label><br><select class="fi" style="width:100%" onchange="IP.nrent.mode=this.value;ipSave();ipRender()"><option value="full" ${NR.mode!=='land'?'selected':''}>تنمية المخازن تشتري الأرض — الإيجار % من كامل التكلفة</option><option value="land" ${NR.mode==='land'?'selected':''}>مخزني تتحمل إيجار الأرض + % من تكلفة المبنى والتجهيز</option></select></div>${fld(NR.mode==='land'?'الإيجار السنوي % من تكلفة المبنى والتجهيز (بدون الأرض)':'الإيجار السنوي % من تكلفة الفرع (ثابت)','nrent.rate',NR.rate,90)}${NR.mode==='land'?fld('إيجار الأرض (ر.س / م² / سنة)','nrent.land',NR.land,110,'يُدفع لمالك الأرض ويحسب على مخزني، ولا تملك تنمية المخازن الأرض')+fld('زيادة إيجار الأرض سنويًا %','nrent.landEsc',NR.landEsc,90):''}${fld('زيادة الإيجار السنوية %','nrent.esc',NR.esc,90)}${fld('نسبة إيجار السنة الأولى %','nrent.y1',NR.y1,90,'للتخفيف في سنة التشغيل الأولى (100 = بدون تخفيف)')}</div>
-  <div class="card"><div class="ct">📊 نمو أعمال مخزني القائمة</div>${fld('نمو الإيراد سنويًا %','g.rev',G.rev,90)}${fld('نمو التكاليف سنويًا %','g.cost',G.cost,90)}<div class="al al-info">الأساس: موازنة ${B27_YEAR} — إيراد ${f(IP_BASE.rev)} ورواتب ${f(IP_BASE.pay)} وتشغيل ${f(IP_BASE.opex)} وعمومية ${f(IP_BASE.ga)} وإهلاك ${f(IP_BASE.dep)}.</div></div>
+  <div class="card"><div class="ct">🏗️ إيجار الفروع الجديدة</div><div style="margin-bottom:8px"><label style="font-size:11.5px;color:var(--faint)">نظام الإيجار</label><br><select class="fi" style="width:100%" onchange="IP.nrent.mode=this.value;ipSave();ipRender()"><option value="full" ${NR.mode!=='land'?'selected':''}>تنمية المخازن تشتري الأرض — الإيجار % من كامل التكلفة</option><option value="land" ${NR.mode==='land'?'selected':''}>مخزني تتحمل إيجار الأرض + % من تكلفة المبنى والتجهيز</option></select></div>${fld(NR.mode==='land'?'الإيجار السنوي % من تكلفة المبنى والتجهيز (بدون الأرض)':'الإيجار السنوي % من تكلفة الفرع (ثابت)','nrent.rate',NR.rate,90)}${NR.mode==='land'?fld('إيجار الأرض للفرع الواحد (ر.س / سنة)','nrent.land',NR.land,130,'يُدفع لمالك الأرض ويحسب على مخزني، ولا تملك تنمية المخازن الأرض'+(IP.br[0]&&NR.land?' — يعادل '+f(NR.land/(IP.br[0].land||1))+' ر.س/م²':''))+fld('زيادة إيجار الأرض كل 5 سنوات %','nrent.landEsc',NR.landEsc,90,'تُطبَّق الزيادة مرة كل 5 سنوات من تشغيل الفرع'):''}${fld('زيادة الإيجار السنوية %','nrent.esc',NR.esc,90)}${fld('نسبة إيجار السنة الأولى %','nrent.y1',NR.y1,90,'للتخفيف في سنة التشغيل الأولى (100 = بدون تخفيف)')}<div style="margin-bottom:8px"><label style="font-size:11.5px;color:var(--faint)">3 افتراضات لنسبة تنمية المخازن (للمقارنة في قوائم الدخل)</label><br>${[0,1,2].map(k=>`<input class="fi" type="number" step="any" style="width:70px" value="${NR.scen[k]}" onchange="IP.nrent.scen[${k}]=+this.value||0;ipSave();ipRender()"> `).join('')}<div style="font-size:10.5px;color:var(--faint)">تُطبَّق على إيجار الفروع القائمة والجديدة معًا</div></div></div>
+  <div class="card"><div class="ct">📊 نمو أعمال مخزني القائمة</div>${fld('نمو الإيراد سنويًا %','g.rev',G.rev,90)}${fld('نمو التكاليف سنويًا %','g.cost',G.cost,90)}${fld('الزكاة % على الربح قبل الإيجارات','mk.zakat',IP.mk.zakat,90,'تُخصم قبل بند الإيجارات حسب ترتيب القائمة')}<div class="al al-info">الأساس: موازنة ${B27_YEAR} — إيراد ${f(IP_BASE.rev)} ورواتب ${f(IP_BASE.pay)} وتشغيل ${f(IP_BASE.opex)} وعمومية ${f(IP_BASE.ga)} وإهلاك ${f(IP_BASE.dep)}.</div></div>
   <div class="card"><div class="ct">🏛️ افتراضات تنمية المخازن</div>${fld('مصروفات الأصول (صيانة وتأمين) % من قيمتها','tz.opex',T.opex,90)}${fld('مصروفات إدارية % من الإيجار','tz.admin',T.admin,90)}${fld('عمر المبنى (سنة)','tz.bl',T.bl,90)}${fld('عمر الفرش والتجهيز (سنة)','tz.fl',T.fl,90)}${fld('العائد التفضيلي للمستثمرين %','tz.pref',T.pref,90,'على قيمة الأصول المسلَّمة لمخزني، غير تراكمي')}${fld('رأس المال المتاح ر.س','tz.cap',T.cap,150)}${fld('حصة مخزني في تنمية المخازن %','tz.stake',T.stake,90,'حصتها من رأس المال: '+f(T.stake/100*T.cap)+' ر.س — وتُضاف حصتها من الأرباح لقائمة مخزني')}</div></div>`; }
 
-function ipTabMk(){
+function ipTabMk(){ return ipTabMk0()+ipScenCard('mk').html; }
+function ipTabMk0(){
   const m=ipModel(), R=m, K=m.mk, last=IP_N-1, mn=Math.min(...K.cov.filter(v=>v>0)), mi=K.cov.indexOf(mn);
   const kp=`<div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px">${ipKpi('💰','إيراد '+IP_YRS[last],f(K.rev[last]),'الفروع القائمة '+f(R.ex.rev[last])+' · الجديدة '+f(R.nrev[last]))}${ipKpi('🏛️','الإيجار المدفوع '+IP_YRS[last],f(K.rentEx[last]+K.rentNew[last]+K.rentLand[last]),K.rentPct[last].toFixed(1)+'% من الإيراد','#f59e0b')}${ipKpi('📈','صافي الربح '+IP_YRS[last],f(K.net[last]),'هامش '+K.margin[last].toFixed(1)+'%','#16a34a')}${ipKpi('🛡️','أدنى تغطية للإيجار',isFinite(mn)?mn.toFixed(2)+'x':'—',isFinite(mn)?'في '+IP_YRS[mi]+' (الأرباح قبل الإيجار ÷ الإيجار)':'','#0ea5e9')}</div>`;
   const rows=ipMkRows(R,K);
-  return `<div class="card"><div class="ct">📑 قائمة الدخل — شركة مخزني (المشغّل)</div>${kp}${ipStmt(rows,R,true)}<div style="font-size:11px;color:var(--faint);margin-top:8px">قبل الزكاة والضريبة. تكاليف الفروع الجديدة بحسب الافتراضات في تاب الإيراد. الفرش والتجهيز على تنمية المخازن فلا إهلاك عليه عند مخزني. حصة مخزني (${IP.tz.stake}%) من أرباح تنمية المخازن مضافة كإيراد استثمار. ما وُفِّر من فوائد بعد البيع غير محسوب.</div></div>`; }
+  return `<div class="card"><div class="ct">📑 قائمة الدخل — شركة مخزني (المشغّل)</div>${kp}${ipStmt(rows,R,true)}<div style="font-size:11px;color:var(--faint);margin-top:8px">الزكاة بنسبة ${IP.mk.zakat}% على الربح قبل الإيجارات حسب ترتيب القائمة (تُعدَّل من تاب التعاقد). الفرش والتجهيز على تنمية المخازن فلا إهلاك عليه عند مخزني. حصة مخزني من أرباح تنمية المخازن مضافة بعد الإيجارات. ما وُفِّر من فوائد بعد البيع غير محسوب.</div></div>`; }
 
-function ipTabTz(){
+function ipTabTz(){ return ipTabTz0()+ipScenCard('tz').html; }
+function ipTabTz0(){
   const m=ipModel(), R=m, T=m.tz, last=IP_N-1, minC=Math.min(...T.cov.filter(v=>v>0)), cap=IP.tz.cap, gap=T.cum[last]-cap;
   const kp=`<div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px">${ipKpi('💰','الاستثمار الكلي',f(T.cum[last]),'حتى '+IP_YRS[last]+' · المتاح '+f(cap),gap>0?'#dc2626':'#16a34a')}${ipKpi('🏛️','الإيجار السنوي '+IP_YRS[last],f(T.rent[last]),'عائد '+T.yoc[last].toFixed(1)+'% على الأصول','#f59e0b')}${ipKpi('📈','صافي الربح '+IP_YRS[last],f(T.net[last]),'التدفق القابل للتوزيع '+f(T.cash[last]))}${ipKpi('🛡️','أدنى تغطية للعائد التفضيلي',isFinite(minC)?minC.toFixed(2)+'x':'—','العائد '+IP.tz.pref+'% على الأصول','#0ea5e9')}</div>${gap>0?`<div class="al al-warn" style="margin-bottom:10px">الاستثمار الكلي يتجاوز رأس المال المتاح بمقدار <b>${f(gap)}</b> ر.س — يلزم تمويل إضافي أو تقليل عدد الفروع أو مدّ الجدول.</div>`:''}`;
   const rows=ipTzRows(R,T);
@@ -8042,10 +8099,19 @@ function ipTabTz(){
 
 function ipTabOld(){ return `<div class="card"><div class="ct">📁 نموذج الاستثمار السابق (شراكة المالك والمشغّل)</div><div style="font-size:11.5px;color:var(--faint);margin-bottom:10px">الصفحات التالية ما زالت تعمل ببياناتها كما هي.</div><div class="fb" style="gap:8px;flex-wrap:wrap"><button class="btn bs bsm" onclick="go('inv-in')">🏗️ مدخلات الاستثمار</button><button class="btn bs bsm" onclick="go('inv-wf')">📈 ملخص المشاريع والإيراد</button><button class="btn bs bsm" onclick="go('inv-charts')">📊 الرسوم البيانية</button><button class="btn bs bsm" onclick="go('inv-mech')">⚖️ آلية الاستثمار</button></div></div>`; }
 
+
+function ipScenCard(kind){
+  const sc=IP.nrent.scen||[10,11,12], ms=sc.map(r=>ipModel(r)), Y=IP_YRS, R0=ms[0], rows=[];
+  ms.forEach((m,k)=>{ rows.push({h:'الافتراض '+(k+1)+': نسبة تنمية المخازن '+sc[k]+'%'});
+    if(kind==='mk'){ const K=m.mk, rt=K.rentEx.map((v,i)=>v+K.rentNew[i]+K.rentLand[i]);
+      rows.push({lb:'إجمالي الإيجارات',v:rt},{lb:'صافي الربح بعد الإيجارات',v:K.net,b:1},{lb:'الصافي النهائي شاملًا الحصة',v:K.netAll,b:1},{lb:'تغطية الإيجار',v:K.cov,x:1}); }
+    else { const T=m.tz; rows.push({lb:'الإيجار المحصَّل',v:T.rent},{lb:'صافي الربح',v:T.net,b:1},{lb:'التدفق القابل للتوزيع',v:T.cash},{lb:'الفائض بعد العائد التفضيلي',v:T.surplus,b:1},{lb:'تغطية العائد التفضيلي',v:T.cov,x:1}); } });
+  return {rows,ms,sc,html:`<div class="card"><div class="ct">📊 مقارنة 3 افتراضات لنسبة الإيجار (${sc.join('% / ')}%)</div>${ipStmt(rows,R0,true)}</div>`};
+}
 function ipRender(){
   const el=document.getElementById('ip-root'); if(!el||!IP) return;
-  const tabs=[['cost','🏗️ تكلفة الفروع'],['rev','💰 إيراد الفروع الجديدة'],['deal','🤝 الصفقة والافتراضات'],['mk','📑 قائمة دخل مخزني'],['tz','🏛️ قائمة دخل تنمية المخازن'],['old','📁 النموذج السابق']];
-  let body=''; try{ body=({cost:ipTabCost,rev:ipTabRev,deal:ipTabDeal,mk:ipTabMk,tz:ipTabTz,old:ipTabOld})[IP_TAB](); }catch(e){ console.error(e); body='<div class="al al-warn">تعذّر عرض هذا القسم: '+esc27(e.message)+'</div>'; }
+  const tabs=[['cost','🏗️ تكلفة الفروع'],['ex','🏢 الفروع القائمة'],['rev','💰 إيراد الفروع الجديدة'],['deal','🤝 التعاقد والافتراضات'],['mk','📑 قائمة دخل مخزني'],['tz','🏛️ قائمة دخل تنمية المخازن'],['old','📁 النموذج السابق']];
+  let body=''; try{ body=({cost:ipTabCost,ex:ipTabEx,rev:ipTabRev,deal:ipTabDeal,mk:ipTabMk,tz:ipTabTz,old:ipTabOld})[IP_TAB](); }catch(e){ console.error(e); body='<div class="al al-warn">تعذّر عرض هذا القسم: '+esc27(e.message)+'</div>'; }
   let bar=''; try{ bar=ipBar(); }catch(e){ console.error(e); }
   el.innerHTML=`<div class="card"><div class="ct">🏛️ بوابة الاستثمار</div>${bar}<div class="fb" style="gap:6px;flex-wrap:wrap;align-items:center">${tabs.map(([k,l])=>`<button class="btn ${IP_TAB===k?'bp':'bs'} bsm" onclick="ipTab('${k}')">${l}</button>`).join('')}<span style="flex:1"></span><button class="btn bs bsm" onclick="ipXlsx()">📥 Excel</button><button class="btn bs bsm" onclick="ipPrint()">🖨️ طباعة / PDF</button><button class="btn bp bsm" onclick="b27PrOpen('tz')">🎞️ عرض تنمية المخازن</button></div></div>${body}`;
 }
@@ -8075,14 +8141,17 @@ async function ipXlsx(){
   IP.br.forEach((b,i)=>{ const d=ipDer(b); const x=ws.addRow([i+1,b.n,b.loc,b.land,b.bp,b.lp,b.fl,b.cs,b.cf,b.lc,b.y,Math.round(d.built),Math.round(d.lease),Math.round(d.cL),Math.round(d.cS),Math.round(d.cF),Math.round(d.cost)]); x.eachCell((c,k)=>{ c.border=bd; if(k>3) c.numFmt='#,##0'; }); });
   const tr=ws.addRow(['','الإجمالي','','','','','','','','','',...[12,13,14,15,16].map(k=>IP.br.reduce((a,b)=>a+[0,0,0,0,0,0,0,0,0,0,0,ipDer(b).built,ipDer(b).lease,ipDer(b).cL,ipDer(b).cS,ipDer(b).cF,ipDer(b).cost][k-1],0)).map(Math.round)]); tr.font={bold:true}; tr.eachCell((c,k)=>{ c.border=bd; if(k>11) c.numFmt='#,##0'; });
   ws.columns.forEach((c,i)=>{ c.width=i===1?22:i===2?18:13; });
+  if(IP_EX.length){ ws=mk('الفروع القائمة','الفروع القائمة — من موازنة '+B27_YEAR,'قبل المصروفات العمومية والإهلاك'); ws.addRow([]); hdr(ws.addRow(['الفرع','المساحة م²','سعر المتر/شهر','الإشغال %','الإيراد','الرواتب','مصروفات التشغيل (بدون إيجار)','إيجار المستودع','الربح بعد مصروفات الفرع','مصروفات/م²']));
+    IP_EX.forEach(o=>{ const x=ws.addRow([o.lb,Math.round(o.area),+o.price.toFixed(1),+o.occ.toFixed(0),Math.round(o.revT),Math.round(o.pay),Math.round(o.opx),Math.round(o.rent),Math.round(o.revT-o.pay-o.opx-o.rent),o.area?Math.round(o.opx/o.area):0]); x.eachCell((c,k)=>{ c.border=bd; if(k>1) c.numFmt='#,##0'; }); });
+    ws.columns.forEach((c,i)=>{ c.width=i?15:24; }); }
   // الإيراد
   ws=mk('إيراد الفروع الجديدة','إيراد الفروع الجديدة','الإيراد = المساحة المؤجَّرة × الإشغال × سعر المتر × 12');
   ws.addRow([]); hdr(ws.addRow(['#','الفرع','سنة التشغيل','المؤجَّر م²','سعر المتر/شهر','الإشغال المستقر %','الإيراد المستقر السنوي']));
   R.per.forEach((p,i)=>{ const x=ws.addRow([i+1,p.b.n,p.b.y,Math.round(p.d.lease),Math.round(p.price),+(p.stab*100).toFixed(1),Math.round(p.d.lease*p.stab*p.price*12)]); x.eachCell((c,k)=>{ c.border=bd; if(k>3) c.numFmt='#,##0'; }); });
-  ws.addRow([]); stmt(ws,[{lb:'عدد الفروع العاملة',v:R.ncnt,nt:1},{lb:'إيراد الفروع الجديدة',v:R.nrev,b:1},{lb:'تكاليف التشغيل قبل الإيجار',v:R.ncost}],true); ws.getColumn(2).width=22;
+  ws.addRow([]); stmt(ws,[{lb:'عدد الفروع العاملة',v:R.ncnt,nt:1},{lb:'إيراد الفروع الجديدة',v:R.nrev,b:1},{lb:'رواتب الفروع الجديدة',v:R.npay},{lb:'مصروفات تشغيل الفروع الجديدة',v:R.nopx},{lb:'إجمالي تكاليف التشغيل قبل الإيجار',v:R.ncost}],true); ws.getColumn(2).width=22;
   // قوائم الدخل
-  ws=mk('قائمة دخل تنمية المخازن','قائمة الدخل — شركة تنمية المخازن','قبل الزكاة والضريبة · ريال سعودي'); ws.addRow([]); stmt(ws,ipTzRows(R,T),true);
-  ws=mk('قائمة دخل مخزني','قائمة الدخل — شركة مخزني','قبل الزكاة والضريبة · ريال سعودي'); ws.addRow([]); stmt(ws,ipMkRows(R,K),true);
+  ws=mk('قائمة دخل تنمية المخازن','قائمة الدخل — شركة تنمية المخازن','قبل الزكاة والضريبة · ريال سعودي'); ws.addRow([]); stmt(ws,ipTzRows(R,T),true); ws.addRow([]); ws.addRow(['مقارنة 3 افتراضات لنسبة الإيجار']).font={bold:true}; stmt(ws,ipScenCard('tz').rows,true);
+  ws=mk('قائمة دخل مخزني','قائمة الدخل — شركة مخزني','بعد الزكاة · ريال سعودي'); ws.addRow([]); stmt(ws,ipMkRows(R,K),true); ws.addRow([]); ws.addRow(['مقارنة 3 افتراضات لنسبة الإيجار']).font={bold:true}; stmt(ws,ipScenCard('mk').rows,true);
   const buf=await wb.xlsx.writeBuffer(), blob=new Blob([buf],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
   const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download='investment_portal_'+IP_YRS[0]+'-'+IP_YRS[last]+'.xlsx'; document.body.appendChild(a); a.click(); setTimeout(()=>{ URL.revokeObjectURL(a.href); a.remove(); },1500);
   toast('✓ تم تصدير ملف Excel');
@@ -8110,21 +8179,21 @@ async function ipDeck(){
   const arw=t=>`<div style="width:130px;text-align:center;font-size:12.5px;color:#475569;font-weight:700;line-height:1.5">${t}<div style="font-size:28px;color:${PR_C.o};line-height:1">◀</div></div>`;
   add('هيكل الصفقة والعلاقة بين الشركتين','من رأس المال إلى التشغيل',
    `<div style="display:flex;align-items:center;gap:6px;margin-top:6px">${box('المستثمرون','يساهمون في رأس مال تنمية المخازن<br>ويحصلون على عائد تفضيلي '+TZ.pref+'%',PR_C.gr)}${arw('رأس المال<br>'+prK(TZ.cap))}${box('تنمية المخازن','تملك الأرض والمباني والتجهيز<br>وتؤجرها للمشغّل',PR_C.o)}${arw('إيجار ثابت<br>'+NR.rate+'% من التكلفة')}${box('مخزني','المشغّل: يدير الفروع ويسوّقها<br>ويتحمّل مخاطر الإشغال',PR_C.p2)}</div>
-    <div class="pr-g pr-g2" style="margin-top:20px"><div class="pr-cd"><div class="pr-ch">شروط التأجير</div><ul class="pr-ul"><li><span>${NR.mode==='land'?`إيجار <b>ثابت</b> <b>${NR.rate}%</b> سنويًا من تكلفة المبنى والتجهيز، ومخزني تتحمل إيجار الأرض (<b>${prF(NR.land)}</b> ر.س/م²/سنة) مباشرة لمالكها، بدون مشاركة في الإيراد.`:`إيجار <b>ثابت</b> بنسبة <b>${NR.rate}%</b> سنويًا من تكلفة الفرع (أرض + تشييد + تجهيز)، بدون مشاركة في الإيراد.`}</span></li><li><span>الفروع القائمة: <b>${S.rate}%</b> من قيمة البيع (<b>${prF(S.value)}</b> ريال)، تبدأ ${S.start}.</span></li><li><span>مدة العقد <b>${S.term}</b> سنة، وزيادة الإيجار السنوية <b>${NR.esc}%</b> للفروع الجديدة و<b>${S.esc}%</b> للقائمة.</span></li><li><span>يبدأ إيجار الفرع الجديد من سنة تشغيله${NR.y1<100?` (إيجار السنة الأولى ${NR.y1}%)`:''}.</span></li></ul></div>
-    <div class="pr-cd"><div class="pr-ch">العائد على المستثمرين</div><ul class="pr-ul"><li><span>عائد تفضيلي <b>${TZ.pref}%</b> سنويًا على قيمة الأصول المسلَّمة لمخزني، غير تراكمي.</span></li><li><span>الفرق بين الإيجار (${NR.rate}%) والعائد التفضيلي يغطي مصروفات الأصول والإدارة (<b>${TZ.opex}%</b> صيانة وتأمين، و<b>${TZ.admin}%</b> من الإيجار إدارة) وهامش الأمان.</span></li><li><span>مخزني مساهم بنسبة <b>${TZ.stake}%</b> في رأس المال (<b>${prF(TZ.stake/100*TZ.cap)}</b> ريال)، فتتوافق مصلحة المشغّل مع المالك.</span></li><li><span>الفائض بعد العائد التفضيلي: <b>${prF(ipSum(T.surplus))}</b> ريال تراكميًا (${Y[0]}–${Y[last]}).</span></li></ul></div></div>`);
+    <div class="pr-g pr-g2" style="margin-top:20px"><div class="pr-cd"><div class="pr-ch">شروط التأجير</div><ul class="pr-ul"><li><span>${NR.mode==='land'?`إيجار <b>ثابت</b> <b>${NR.rate}%</b> سنويًا من تكلفة المبنى والتجهيز، ومخزني تتحمل إيجار الأرض (<b>${prF(NR.land)}</b> ر.س للفرع سنويًا، تزيد <b>${NR.landEsc}%</b> كل 5 سنوات) مباشرة لمالكها، بدون مشاركة في الإيراد.`:`إيجار <b>ثابت</b> بنسبة <b>${NR.rate}%</b> سنويًا من تكلفة الفرع (أرض + تشييد + تجهيز)، بدون مشاركة في الإيراد.`}</span></li><li><span>الفروع القائمة: <b>${S.rate}%</b> من قيمة البيع (<b>${prF(S.value)}</b> ريال)، تبدأ ${S.start}.</span></li><li><span>مدة العقد <b>${S.term}</b> سنة، وزيادة الإيجار السنوية <b>${NR.esc}%</b> للفروع الجديدة و<b>${S.esc}%</b> للقائمة.</span></li><li><span>يبدأ إيجار الفرع الجديد من سنة تشغيله${NR.y1<100?` (إيجار السنة الأولى ${NR.y1}%)`:''}.</span></li></ul></div>
+    <div class="pr-cd"><div class="pr-ch">العائد على المستثمرين</div><ul class="pr-ul"><li><span>عائد تفضيلي <b>${TZ.pref}%</b> سنويًا على قيمة الأصول المسلَّمة لمخزني، غير تراكمي.</span></li><li><span>سيناريوهات نسبة الإيجار (${(IP.nrent.scen||[]).join('% / ')}%): الإيجار السنوي عند الاكتمال <b>${(IP.nrent.scen||[]).map(r=>prK(ipModel(r).tz.rent[last])).join(' / ')}</b> ريال.</span></li><li><span>الفرق بين الإيجار (${NR.rate}%) والعائد التفضيلي يغطي مصروفات الأصول والإدارة (<b>${TZ.opex}%</b> صيانة وتأمين، و<b>${TZ.admin}%</b> من الإيجار إدارة) وهامش الأمان.</span></li><li><span>مخزني مساهم بنسبة <b>${TZ.stake}%</b> في رأس المال (<b>${prF(TZ.stake/100*TZ.cap)}</b> ريال)، فتتوافق مصلحة المشغّل مع المالك.</span></li><li><span>الفائض بعد العائد التفضيلي: <b>${prF(ipSum(T.surplus))}</b> ريال تراكميًا (${Y[0]}–${Y[last]}).</span></li></ul></div></div>`);
   // 3) برنامج التوسع
-  const b0=IP.br[0]||ipBranch(0,fy), d0=ipDer(b0), p0=R.per[0]||{price:IP_BASE.price,stab:.85}, stabRev=d0.lease*p0.stab*p0.price*12, stabCost=IP.nb.fixed+IP.nb.vr/100*stabRev, landB=NR.mode==='land'?NR.land*b0.land:0, rentB=NR.rate/100*d0.inv+landB, covB=rentB?(stabRev-stabCost)/rentB:0;
+  const b0=IP.br[0]||ipBranch(0,fy), d0=ipDer(b0), p0=R.per[0]||{price:IP_BASE.price,stab:.85}, stabRev=d0.lease*p0.stab*p0.price*12, stabCost=12*(IP.nb.mgr+IP.nb.wn*IP.nb.wage+(1+IP.nb.wn)*IP.nb.allow)+(IP.nb.oth||IP_BASE.othM2||0)*d0.lease+IP.nb.vr/100*stabRev, landB=NR.mode==='land'?NR.land:0, rentB=NR.rate/100*d0.inv+landB, covB=rentB?(stabRev-stabCost)/rentB:0;
   const trow=(lb,a,fmt)=>`<tr><td class="n">${lb}</td>${a.map(v=>`<td>${fmt?fmt(v):prF(v)}</td>`).join('')}</tr>`;
   add('برنامج التوسع',`${nb} فرعًا جديدًا — جدول التسليم والإنفاق`,
-   `<div class="pr-g" style="grid-template-columns:1.7fr 1fr"><div class="pr-cd" style="padding:12px 14px"><table class="pr-tb pr-tbs"><thead><tr><th style="width:160px">البند</th>${labels.map(y=>`<th>${y}</th>`).join('')}</tr></thead><tbody>${trow('فروع مسلَّمة في السنة',R.ndeliv)}${trow('فروع عاملة (تراكمي)',R.ncnt)}${trow('الإنفاق الاستثماري',T.capex.map(v=>v),prK)}${trow('الإنفاق التراكمي',T.cum,prK)}${trow('قيمة الأصول المؤجَّرة',T.assets,prK)}${trow('الإيجار المحصَّل',T.rent,prK)}</tbody></table><div style="margin-top:12px">${prCols(T.capex,labels,{w:760,h:180,color:PR_C.p2,fs:9.5})}</div></div>
+   `<div class="pr-g" style="grid-template-columns:2.7fr 1fr"><div class="pr-cd" style="padding:12px 10px"><table class="pr-tb pr-tbs pr-tbx"><thead><tr><th style="width:130px">البند</th>${labels.map(y=>`<th>${y}</th>`).join('')}</tr></thead><tbody>${trow('فروع مسلَّمة في السنة',R.ndeliv)}${trow('فروع عاملة (تراكمي)',R.ncnt)}${trow('الإنفاق الاستثماري',T.capex.map(v=>v),prK)}${trow('الإنفاق التراكمي',T.cum,prK)}${trow('قيمة الأصول المؤجَّرة',T.assets,prK)}${trow('الإيجار المحصَّل',T.rent,prK)}</tbody></table><div style="margin-top:12px">${prCols(T.capex,labels,{w:760,h:180,color:PR_C.p2,fs:9.5})}</div></div>
     <div class="pr-cd" style="padding:14px 16px"><div class="pr-ch">الفرع النموذجي</div><table class="pr-tb pr-tbs" style="font-size:13.5px"><tbody><tr><td class="n">مساحة الأرض</td><td>${prF(b0.land)} م²</td></tr><tr><td class="n">المبنى (${b0.bp}% × ${b0.fl} أدوار)</td><td>${prF(d0.built)} م²</td></tr><tr><td class="n">المؤجَّر (${b0.lp}%)</td><td>${prF(d0.lease)} م²</td></tr><tr><td class="n">تكلفة الأرض</td><td>${prF(d0.cL)}</td></tr><tr><td class="n">تكلفة التشييد</td><td>${prF(d0.cS)}</td></tr><tr><td class="n">الفرش والتجهيز</td><td>${prF(d0.cF)}</td></tr><tr class="h"><td class="n">${NR.mode==='land'?'استثمار تنمية المخازن':'إجمالي التكلفة'}</td><td>${prF(d0.inv)}</td></tr><tr><td class="n">${NR.mode==='land'?'الإيجار (مبنى + أرض)':'الإيجار السنوي'}</td><td>${prF(rentB)}</td></tr><tr><td class="n">إيراد مخزني المستقر</td><td>${prF(stabRev)}</td></tr><tr><td class="n">الإيجار % من إيراد المشغّل</td><td>${stabRev?prP(rentB/stabRev*100):'—'}</td></tr><tr><td class="n">تغطية الإيجار</td><td>${covB.toFixed(2)}x</td></tr></tbody></table></div></div>`);
   // 4) قائمة الدخل
   const rowsT=[['الإيجار المحصَّل',T.rent,'t'],['صيانة وتأمين الأصول',T.opex],['مصروفات إدارية',T.admin],['الإهلاك',T.dep],['صافي الربح',T.net,'h'],['التدفق القابل للتوزيع',T.cash],['العائد التفضيلي '+TZ.pref+'%',T.pref],['الفائض بعد العائد',T.surplus,'h']];
   add('قائمة الدخل — تنمية المخازن',`${Y[0]}–${Y[last]} · ريال سعودي · قبل الزكاة والضريبة`,
    `<div class="pr-g pr-g5" style="grid-template-columns:repeat(4,1fr)">${prK2('🏛️','الإيجار '+Y[last],prK(T.rent[last]),PR_C.o,'عائد '+T.yoc[last].toFixed(1)+'% على الأصول')}${prK2('📈','صافي الربح '+Y[last],prK(T.net[last]),PR_C.g,'التدفق '+prK(T.cash[last]))}${prK2('💵','الفائض التراكمي',prK(ipSum(T.surplus)),PR_C.b,'بعد العائد التفضيلي')}${prK2('🛡️','تغطية العائد '+Y[last],T.cov[last].toFixed(2)+'x',PR_C.t,'أدنى تغطية '+(isFinite(mc)?mc.toFixed(2):'—')+'x')}</div>
-    <div class="pr-cd" style="margin-top:14px;padding:12px 14px"><table class="pr-tb pr-tbs"><thead><tr><th style="width:180px">البند</th>${labels.map(y=>`<th>${y}</th>`).join('')}</tr></thead><tbody>${rowsT.map(r=>`<tr class="${r[2]||''}"><td class="n">${r[0]}</td>${r[1].map(v=>`<td style="${v<0?'color:#b91c1c':''}">${prK(v)}</td>`).join('')}</tr>`).join('')}<tr><td class="n">تغطية العائد التفضيلي</td>${T.cov.map(v=>`<td>${v?v.toFixed(2)+'x':'—'}</td>`).join('')}</tr></tbody></table></div>`);
+    <div class="pr-cd" style="margin-top:14px;padding:12px 14px"><table class="pr-tb pr-tbs pr-tbx"><thead><tr><th style="width:150px">البند</th>${labels.map(y=>`<th>${y}</th>`).join('')}</tr></thead><tbody>${rowsT.map(r=>`<tr class="${r[2]||''}"><td class="n">${r[0]}</td>${r[1].map(v=>`<td style="${v<0?'color:#b91c1c':''}">${prK(v)}</td>`).join('')}</tr>`).join('')}<tr><td class="n">تغطية العائد التفضيلي</td>${T.cov.map(v=>`<td>${v?v.toFixed(2)+'x':'—'}</td>`).join('')}</tr></tbody></table></div>`);
   // 5) العائد وقوة المستأجر
-  const sel=[0,3,6,9].filter(i=>i<IP_N);
+  const sel=[0,4,9,14].filter(i=>i<IP_N);
   add('العائد على المستثمرين وقوة المستأجر','التدفق القابل للتوزيع مقابل العائد التفضيلي، وقدرة مخزني على سداد الإيجار',
    `<div class="pr-g" style="grid-template-columns:1.2fr 1fr"><div class="pr-cd"><div class="pr-ch">التدفق القابل للتوزيع مقابل العائد التفضيلي (ريال)</div>${prGroup(T.cash,T.pref,labels,{w:640,h:290,c1:PR_C.g,c2:PR_C.o})}<div style="display:flex;gap:20px;justify-content:center;font-size:12.5px"><span><i style="display:inline-block;width:12px;height:12px;border-radius:3px;background:${PR_C.g}"></i> التدفق القابل للتوزيع</span><span><i style="display:inline-block;width:12px;height:12px;border-radius:3px;background:${PR_C.o}"></i> العائد التفضيلي ${TZ.pref}%</span></div></div>
     <div class="pr-cd"><div class="pr-ch">مخزني — قدرة السداد</div><table class="pr-tb pr-tbs"><thead><tr><th>البند</th>${sel.map(i=>`<th>${Y[i]}</th>`).join('')}</tr></thead><tbody><tr><td class="n">إيراد مخزني</td>${sel.map(i=>`<td>${prK(K.rev[i])}</td>`).join('')}</tr><tr><td class="n">الأرباح قبل الإيجار</td>${sel.map(i=>`<td>${prK(K.ebitdar[i])}</td>`).join('')}</tr><tr><td class="n">الإيجار المدفوع</td>${sel.map(i=>`<td>${prK(K.rentEx[i]+K.rentNew[i]+K.rentLand[i])}</td>`).join('')}</tr><tr><td class="n">الإيجار % من الإيراد</td>${sel.map(i=>`<td>${prP(K.rentPct[i])}</td>`).join('')}</tr><tr class="h"><td class="n">تغطية الإيجار</td>${sel.map(i=>`<td>${K.cov[i]?K.cov[i].toFixed(2)+'x':'—'}</td>`).join('')}</tr><tr><td class="n">صافي ربح مخزني</td>${sel.map(i=>`<td style="${K.net[i]<0?'color:#b91c1c':''}">${prK(K.net[i])}</td>`).join('')}</tr></tbody></table><div style="font-size:12.5px;color:#64748b;margin-top:10px;line-height:1.8">تغطية الإيجار = الأرباح التشغيلية لمخزني قبل الإيجار ÷ الإيجار المدفوع. كلما ارتفعت زاد أمان الإيجار المحصَّل.</div></div></div>`);
