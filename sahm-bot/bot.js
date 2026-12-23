@@ -559,6 +559,7 @@ async function checkPending(col) {
       const tps = sig && p.tpSrc === 'signal' ? okTps(p.tps, entry) : null;
       const tp1 = tps ? null : p.tp1Manual ? (p.tp1 > entry && p.tp1 < tp && q >= 2 ? p.tp1 : null) : tp1Price(entry, tp, q);
       await col.updateOne({ _id: p._id }, { $set: { status: 'open', qty: q, entry, tp, tp1, tp1Done: false, tps, tpsDone: 0, qty0: q, sl, filledAt: new Date() } });
+      if (apiOn() && !C.dry && !C.trailOn && C.restOn !== false) placeRest({ ...p, qty: q, entry, tp, tp1, tps }, col).catch((e) => log('📌 أمر الهدف: ' + e.message, 'warn'));
       tgButtons(`✅ <b>اتنفذ فعلاً: ${p.symbol}</b> — ${q} سهم @ ${entry}\n${tps ? tpsTxt(tps, entry) + ' — بيع ' + Math.round(100 / tps.length) + '% عند كل هدف' : tp1 ? '🎯1 ' + tp1 + ' (+' + pc(tp1) + '%) بيع النص → 🎯2 ' + tp + ' (+' + pc(tp) + '%)' : '🎯 ' + tp + ' (+' + pc(tp) + '%)'} | 🛑 ${sl} (${pc(sl)}%)${sig ? ' — من المؤشر' : ''}`, posButtons(p._id));
     } else if (p.status === 'pending' && age > 15) {
       // مش تحذير: أمر الليمت لسه قاعد في سهم مستني السعر — البوت متابعه لحد 6 ساعات
@@ -646,6 +647,7 @@ async function mergeSameSymbol(col) {
   for (const k of Object.keys(groups)) {
     const g = groups[k];
     if (g.length < 2) continue;
+    if (g.some((o) => o.restOn)) continue;   // 📌 صفقة عليها أوامر هدف مستنية — ما ندمجش (كل واحدة بأوامرها)
     const [base, ...rest] = g;
     if (g.some((o) => closingNow.has(String(o._id)))) continue; // فيه بيع شغال على السهم — نستنى
     const qty = g.reduce((a, o) => a + (Number(o.qty) || 0), 0);
@@ -680,6 +682,68 @@ let monitorPausedLogged = false;
 const closingNow = new Set();
 let monitorWarned = false;
 const suspectPx = new Map();
+// 📌 أوامر الهدف المستنية: أول ما الشراء يتنفذ، البوت بيحط أمر بيع محدد في سهم عند كل هدف
+// أي لمسة للهدف (حتى ذيل لثانية) بتتنفذ عند سعر الهدف نفسه — والوقف/البيع اليدوي/تنبيه البيع بيلغوها الأول
+function restLegs(p) {
+  const q = Number(p.qty) || 0;
+  const T = Array.isArray(p.tps) && p.tps.length >= 2 ? p.tps : null;
+  let legs;
+  if (T) {
+    const n = T.length, share = Math.floor(q / n);
+    legs = T.map((t, i) => ({ px: round(t), qty: i < n - 1 ? share : q - share * (n - 1) }));
+  } else if (C.tp1On !== false && Number(p.tp1) > 0 && q >= 2) {
+    const h = Math.floor(q / 2);
+    legs = [{ px: round(p.tp1), qty: h }, { px: round(p.tp), qty: q - h }];
+  } else legs = [{ px: round(p.tp), qty: q }];
+  return legs.filter((l) => l.qty >= 1 && l.px > 0);
+}
+async function placeRest(p, col) {
+  const legs = restLegs(p), ids = [];
+  for (const L of legs) {
+    try {
+      ids.push(await apiCall((c) => c.place({ market: apiMkt(), portfolio: String(C.fundAccount || ''), symbol: p.symbol, qty: L.qty, price: L.px, side: '2', type: '3', ext: true })));
+    } catch (e) { log(`📌 أمر الهدف ${p.symbol} ${L.qty} @ ${L.px}: ${e.message}`, 'warn'); }
+  }
+  if (!ids.length) return;
+  await col.updateOne({ _id: p._id }, { $set: { restOn: true, restIds: ids, restLegs: legs } });
+  log(`📌 ${p.symbol}: أمر بيع مستني في سهم عند ${legs.map((l) => l.qty + ' @ ' + l.px).join(' + ')}`);
+  tg(`📌 <b>${p.symbol}</b>: حطيت أمر بيع مستني عند الهدف ${legs.map((l) => l.qty + ' سهم @ ' + l.px).join(' + ')}`);
+  setTimeout(() => apiRefreshPortfolio().catch(() => {}), 3000);
+}
+async function cancelRest(p, col) {
+  for (const id of p.restIds || []) {
+    try { await apiCall((c) => c.cancel(apiMkt(), String(C.fundAccount || ''), id)); } catch (e) { log(`📌 إلغاء أمر الهدف ${p.symbol} (${id}): ${e.message}`, 'warn'); }
+  }
+  await col.updateOne({ _id: p._id }, { $set: { restOn: false }, $unset: { restIds: '' } });
+  await sleep(1500);
+  await apiRefreshPortfolio().catch(() => {});
+}
+// أمر الهدف المستني اتنفذ؟ (الأسهم خرجت من المحفظة كلها أو جزء منها)
+async function checkRest(p, col) {
+  const holds = await holdsOf(p.market);
+  if (!holds) return false;
+  const at0 = await pfAt(p.market);
+  if (Date.now() - at0 > 30000 || at0 < new Date(p.filledAt || p.openedAt || 0).getTime() + 10000) return false;
+  const h = holds.find((x) => String(x.stockCode).toUpperCase() === p.symbol);
+  const cur = h ? Number(h.currentAmount || 0) : 0;
+  const q = Number(p.qty) || 0;
+  if (cur >= q) return false;
+  const legs = p.restLegs || [];
+  const avgPx = legs.length ? legs.reduce((a, l) => a + l.px * l.qty, 0) / legs.reduce((a, l) => a + l.qty, 0) : Number(p.tp);
+  if (cur <= 0) {
+    await col.updateOne({ _id: p._id }, { $set: { status: 'closed', exitPrice: round(avgPx), closedAt: new Date(), reason: '🎯 الهدف (أمر مستني اتنفذ)', recheckedSell: true, restOn: false } });
+    const r = ((avgPx / Number(p.entry) - 1) * 100).toFixed(1);
+    log(`🎯 ${p.symbol}: أمر الهدف المستني اتنفذ @ ~${round(avgPx)} (${r}%)`);
+    tg(`🎯 <b>اتباع ${p.symbol} عند الهدف</b> (أمر مستني) @ ~${round(avgPx)} — ${r}%`);
+    return true;
+  }
+  const sold = q - cur, px1 = legs.length ? legs[0].px : avgPx;
+  await col.updateOne({ _id: p._id }, { $set: { qty: cur, halfSold: (Number(p.halfSold) || 0) + sold, halfPnl: (Number(p.halfPnl) || 0) + (px1 - Number(p.entry)) * sold, tpsDone: (Number(p.tpsDone) || 0) + 1, tp1Done: true } });
+  log(`🎯 ${p.symbol}: جزء من أوامر الهدف اتنفذ — اتباع ${sold}، فاضل ${cur}`);
+  tg(`✂️ <b>${p.symbol}</b>: اتباع ${sold} سهم عند الهدف (أمر مستني) — فاضل ${cur}`);
+  return false;
+}
+
 async function monitorPositions() {
   const col = mongoose.connection.collection('botpositions');
   await checkPending(col).catch((e) => log('checkPending: ' + e.message, 'warn'));
@@ -694,6 +758,7 @@ async function monitorPositions() {
   const Signals = mongoose.connection.collection('signals');
   await Promise.all(open.map(async (p) => {
     if (closingNow.has(String(p._id))) return;
+    if (p.restOn && !p.action && await checkRest(p, col).catch(() => false)) return;
     let px = await livePrice(p.symbol);
     if (px == null) {
       // احتياطي: آخر سعر من محفظة سهم (بيتحدّث كل دقيقة)
@@ -711,12 +776,12 @@ async function monitorPositions() {
     // 🎯 أهداف متعددة: كل هدف (ما عدا الأخير) يبيع جزء متساوي — لو السعر عدّى كذا هدف مرة واحدة يبيع نصيبهم مع بعض
     let partN = 0;
     const T = Array.isArray(p.tps) && p.tps.length >= 2 ? p.tps : null;
-    if (!reason && T && px != null) {
+    if (!reason && T && px != null && !p.restOn) {
       const done = Number(p.tpsDone) || 0, tol = 1 - (Number(C.tpTolPct) || 0) / 100;
       for (let i = done; i < T.length - 1; i++) if (px >= T[i] * tol) partN++; else break;
       if (partN) reason = `🎯 الهدف ${done + partN} من ${T.length} — بيع ${Math.round(partN * 100 / T.length)}%`;
     }
-    if (!reason && !T && C.tp1On !== false && Number(p.tp1) > 0 && !p.tp1Done && px != null && px >= Number(p.tp1) && Number(p.qty) >= 2) { reason = '🎯 الهدف الأول — بيع نصف الكمية'; tp1Hit = true; }
+    if (!reason && !T && !p.restOn && C.tp1On !== false && Number(p.tp1) > 0 && !p.tp1Done && px != null && px >= Number(p.tp1) && Number(p.qty) >= 2) { reason = '🎯 الهدف الأول — بيع نصف الكمية'; tp1Hit = true; }
     // أعلى سعر وصله السهم من وقت الدخول (للهدف المتحرك)
     const peak = Math.max(Number(p.peak) || 0, px || 0, Number(p.entry) || 0);
     if (px != null && peak > (Number(p.peak) || 0)) await col.updateOne({ _id: p._id }, { $set: { peak } });
@@ -728,7 +793,7 @@ async function monitorPositions() {
       if (trailing) await col.updateOne({ _id: p._id }, { $set: { trailStop: round(Math.max(tStop, p.sl || 0)) } });
       if (px != null && trailing && px <= tStop && px > p.entry * 0.98) reason = `📈 هدف متحرك (القمة ${round(peak)})`;
       else if (px != null && p.sl && px <= p.sl) reason = '🛑 الوقف';
-    } else if (px != null && p.tp && px >= p.tp * (1 - (Number(C.tpTolPct) || 0) / 100)) reason = px >= p.tp ? '🎯 الهدف' : `🎯 الهدف (سماحية ${C.tpTolPct}% — وصل ${px} والهدف ${p.tp})`;
+    } else if (px != null && p.tp && !p.restOn && px >= p.tp * (1 - (Number(C.tpTolPct) || 0) / 100)) reason = px >= p.tp ? '🎯 الهدف' : `🎯 الهدف (سماحية ${C.tpTolPct}% — وصل ${px} والهدف ${p.tp})`;
     else if (px != null && p.sl && px <= p.sl) reason = '🛑 الوقف';
     if (partN && !String(reason).startsWith('🎯 الهدف ' + ((Number(p.tpsDone) || 0) + partN) + ' من')) partN = 0;   // الهدف الأخير أو الوقف غلبوا = بيع الكل
     // البيع على الهدف أو الوقف بس — تنبيه "الهدف الأول" بتاع المؤشر مش بيبيع (عشان نوصل لـ 5%)
@@ -756,6 +821,9 @@ async function monitorPositions() {
         if (C.dry && partN) { tg(`🧪 تجربة: كان هيبيع جزء من ${p.symbol} (${reason}) عند ${px}`); await col.updateOne({ _id: p._id }, { $set: { status: 'open', tpsDone: (Number(p.tpsDone) || 0) + partN } }); return; }
         if (C.dry && half) { tg(`🧪 تجربة: كان هيبيع نص ${p.symbol} (${reason}) عند ${px}`); await col.updateOne({ _id: p._id }, { $set: { status: 'open', tp1Done: true } }); return; }
         if (C.dry) { tg(`🧪 تجربة: كان هيبيع ${p.qty} ${p.symbol} (${reason}) عند ${px}`); await col.updateOne({ _id: p._id }, { $set: { status: 'closed', exitPrice: px, closedAt: new Date(), dry: true } }); return; }
+        // 📌 فيه أوامر هدف مستنية → نلغيها الأول (وإلا الأسهم محجوزة وسهم ترفض البيع)
+        const wasRest = !!p.restOn;
+        if (wasRest) await cancelRest(p, col);
         // أمان: قبل البيع نتأكد إن السهم موجود فعلاً في المحفظة الحقيقية (بيانات محفظة تانية بتتجاهل)
         const holds = await holdsOf(p.market);
         if (!holds) {
@@ -764,7 +832,7 @@ async function monitorPositions() {
           return;
         }
         const h = holds.find((x) => String(x.stockCode).toUpperCase() === p.symbol);
-        const have = h ? Number(h.enableAmount != null ? h.enableAmount : (h.currentAmount || 0)) : 0;
+        const have = h ? Number(wasRest ? (h.currentAmount || 0) : (h.enableAmount != null ? h.enableAmount : (h.currentAmount || 0))) : 0;
         if (have <= 0) {
           // بيانات المحفظة لازم تكون حديثة (آخر 20 ثانية وبعد التنفيذ) — غير كده نحدّث ونستنى بدل ما نشيل صفقة السهم لسه فيها
           const at0 = await pfAt(p.market);
@@ -1396,6 +1464,9 @@ async function sellOrder({ symbol, qty, price, confirm, market }) {
     const lim = market ? round(price * 0.98) : price;
     if (!confirm) return setOrder('preview', `جاهز: بيع ${qty} ${symbol} ${market ? 'بسعر السوق (محدد ' + lim + ')' : 'بسعر ' + lim} — اضغط "تأكيد البيع"`);
     try {
+      // 📌 لو فيه أوامر هدف مستنية على السهم ده → نلغيها الأول عشان الأسهم تبقى متاحة للبيع
+      const pcol = mongoose.connection.collection('botpositions');
+      for (const rp of await pcol.find({ symbol: String(symbol).toUpperCase(), restOn: true }).toArray()) await cancelRest(rp, pcol);
       const id = await apiCall((c) => c.place({ market: apiMkt(), portfolio: String(C.fundAccount || ''), symbol, qty, price: lim, side: '2', type: '3', ext: true }));
       log(`🔴 API: بيع يدوي ${qty} ${symbol} @ ${lim} — رقم الأمر ${id}`);
       for (const ms of [3000, 8000, 20000]) setTimeout(() => apiRefreshPortfolio().catch(() => {}), ms);
