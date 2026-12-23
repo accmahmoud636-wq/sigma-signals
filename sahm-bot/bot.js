@@ -2105,6 +2105,8 @@ const SahmApi = (() => {
 // جلسة التداول بالـ API: دخول → عنوان سيرفر التداول → اتصال TCP → فتح التداول برمز التداول
 let apiClient = null;
 async function apiTradeSession() {
+  // الجلسة بتنتهي عند سهم بعد فترة حتى لو الاتصال شغال → نجدد الدخول كل 6 ساعات احتياطي
+  if (apiClient && apiClient.alive && apiClient.aes && Date.now() - (apiTokenAt || 0) > 6 * 3600000) { log('🔄 Sahm API: تجديد الدخول (عدّت 6 ساعات)'); apiClient.close(); apiClient = null; }
   if (apiClient && apiClient.alive && apiClient.aes) return apiClient;
   const k = apiKeys(); if (!k) throw new Error('مفتاح الـ API مش موجود');
   if (!C.tradePin) throw new Error('رمز التداول مش محفوظ في المنصة');
@@ -2129,7 +2131,8 @@ let apiAcc = null, apiPfBusy = false;
 async function apiCall(fn) {          // لو الاتصال وقع: نفتحه تاني ونعيد مرة واحدة
   try { return await fn(await apiTradeSession()); }
   catch (e) {
-    if (!/اتقفل|timeout|الوقت|ECONN|EPIPE|1012|1013|1014|112|login/i.test(e.message)) throw e;
+    // 登录超时 = "انتهت جلسة الدخول" (سهم بترجعها بالصيني) — لازم دخول جديد
+    if (!/اتقفل|timeout|الوقت|ECONN|EPIPE|1012|1013|1014|112|login|token|session|登录|超时|过期|会话|重新/i.test(e.message)) throw e;
     log('🔄 Sahm API: إعادة فتح الاتصال (' + e.message + ')', 'warn');
     if (apiClient) { apiClient.close(); apiClient = null; }
     return fn(await apiTradeSession());
