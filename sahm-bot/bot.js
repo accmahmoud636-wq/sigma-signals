@@ -2237,6 +2237,18 @@ async function apiPlaceBuy(sig) {
       }
     } catch (e) { log('أقصى كمية من سهم: ' + e.message + ' — هكمّل بالحساب العادي', 'warn'); }
   }
+  // 💸 حد أدنى لقيمة الصفقة: عمولة سهم حوالي 1.2–1.3$ للأمر (شراء + بيع ≈ 2.5$) — صفقة صغيرة العمولة بتاكلها
+  // وسعر التكلفة بيعلى، فأي نزول بسيط بيضرب الوقف. لو القيمة أقل من الحد → ما فيش شراء
+  // والأهم: ما يشتريش "نص صفقة" — لازم يقدر يشتري 70% على الأقل من حجم الصفقة اللي في الإعدادات
+  const netA = apiAcc && Number(apiAcc.netAssets) > 0 ? Number(apiAcc.netAssets) : 0;
+  const planned = C.sizeMode === 'percent' && netA ? netA * (Number(C.sizePct) || 0) / 100 : Number(C.amount) || 0;
+  const minVal = Math.max(Number(C.minOrder) > 0 ? Number(C.minOrder) : 25, planned * 0.7);
+  if (!C.dry && info.qty * limit < minVal) {
+    const val = (info.qty * limit).toFixed(2);
+    log(`💸 ${symbol}: قيمة الصفقة ${val}$ أقل من الحد الأدنى ${minVal}$ (العمولة هتاكلها) — ما اشتريتش`, 'warn');
+    tg(`💸 <b>${symbol}</b>: ما اشتريتش — قيمة الصفقة ${val}$ بس (${info.qty} سهم) والعمولة حوالي 2.5$ شراء وبيع. الكاش المتاح قليل غالباً عشان فيه صفقة تانية مفتوحة`);
+    return { status: 'rejected', reason: `قيمة الصفقة ${val}$ أقل من الحد الأدنى ${minVal}$`, ...info };
+  }
   if (C.dry) { log(`🧪 تجربة (API): شراء ${qty} ${symbol} @ ${limit} — ما اتبعتش`); return { status: 'dry-run', ...info }; }
   if (!info.fund) throw new Error('رقم المحفظة مش محفوظ في المنصة');
   const t0 = Date.now();
