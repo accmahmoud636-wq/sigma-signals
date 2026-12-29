@@ -2104,10 +2104,18 @@ const SahmApi = (() => {
 
 // جلسة التداول بالـ API: دخول → عنوان سيرفر التداول → اتصال TCP → فتح التداول برمز التداول
 let apiClient = null;
+let apiOpening = null;          // طلب فتح جلسة شغال → أي حد تاني يستناه بدل ما يفتح جلسة تانية
+let apiCoolUntil = 0;           // سهم قالت "عدد الجلسات وصل للحد" → نستنى شوية قبل ما نحاول تاني
 async function apiTradeSession() {
+  if (apiOpening) return apiOpening;
+  apiOpening = apiOpenSession().finally(() => { apiOpening = null; });
+  return apiOpening;
+}
+async function apiOpenSession() {
   // الجلسة بتنتهي عند سهم بعد فترة حتى لو الاتصال شغال → نجدد الدخول كل 6 ساعات احتياطي
   if (apiClient && apiClient.alive && apiClient.aes && Date.now() - (apiTokenAt || 0) > 6 * 3600000) { log('🔄 Sahm API: تجديد الدخول (عدّت 6 ساعات)'); apiClient.close(); apiClient = null; }
   if (apiClient && apiClient.alive && apiClient.aes) return apiClient;
+  if (Date.now() < apiCoolUntil) throw new Error('سهم: عدد الجلسات وصل للحد — مستني ' + Math.ceil((apiCoolUntil - Date.now()) / 1000) + ' ثانية قبل ما يفتح جلسة جديدة');
   const k = apiKeys(); if (!k) throw new Error('مفتاح الـ API مش موجود');
   if (!C.tradePin) throw new Error('رمز التداول مش محفوظ في المنصة');
   const token = await apiLogin();
@@ -2117,7 +2125,15 @@ async function apiTradeSession() {
   const [host, port] = String(hp).split(':');
   const c = new SahmApi.Client({ token, privateKey: k.privateKey, platformPub: SAHM_PLATFORM_PUB, deviceNo: k.deviceNo || deviceMac(),
     tradePin: C.tradePin, onLog: (m, l) => log(m, l), onClose: () => { if (apiClient === c) apiClient = null; } });
-  await c.start(host, Number(port));
+  try { await c.start(host, Number(port)); }
+  catch (e) {
+    c.close();                                   // ⚠️ الاتصال اللي فشل لازم يتقفل — وإلا الجلسة بتفضل مفتوحة عند سهم
+    if (/超过最大限制|最大限制|会话数/.test(e.message)) {
+      apiCoolUntil = Date.now() + 90000;         // نستنى دقيقة ونص لحد ما سهم تقفل الجلسات القديمة
+      log('⏳ Sahm API: عدد الجلسات وصل للحد — هستنى 90 ثانية', 'warn');
+    }
+    throw e;
+  }
   apiClient = c;
   log('🔓 Sahm API: اتصال التداول مفتوح (' + host + ')');
   return c;
@@ -2132,6 +2148,8 @@ async function apiCall(fn) {          // لو الاتصال وقع: نفتحه 
   try { return await fn(await apiTradeSession()); }
   catch (e) {
     // 登录超时 = "انتهت جلسة الدخول" (سهم بترجعها بالصيني) — لازم دخول جديد
+    // عدد الجلسات وصل للحد → ما نعيدش على طول (كل إعادة بتفتح جلسة كمان)
+    if (/超过最大限制|最大限制|会话数|عدد الجلسات/.test(e.message)) throw e;
     if (!/اتقفل|timeout|الوقت|ECONN|EPIPE|1012|1013|1014|112|login|token|session|登录|超时|过期|会话|重新/i.test(e.message)) throw e;
     log('🔄 Sahm API: إعادة فتح الاتصال (' + e.message + ')', 'warn');
     if (apiClient) { apiClient.close(); apiClient = null; }
