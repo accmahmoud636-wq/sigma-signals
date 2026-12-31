@@ -65,7 +65,7 @@ svg{display:block}
 
 <!-- 1) المفتوح الآن — أهم حاجة -->
 <section class="card">
-  <div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:8px"><h2>المفتوح الآن</h2><a href="#" onclick="go('trade');return false">الشارت والتحكم ←</a></div>
+  <div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:8px"><h2>المفتوح الآن</h2><span style="display:flex;gap:14px;align-items:center"><button id="pLive" onclick="liveNow(this)" style="border:1px solid var(--gold);background:transparent;color:var(--gold);border-radius:8px;padding:6px 12px;font:700 13px var(--ar);cursor:pointer">🔄 تحديث لايف</button><a href="#" onclick="go('trade');return false">الشارت والتحكم ←</a></span></div>
   <div id="opl" class="pcards"></div>
 </section>
 
@@ -240,6 +240,13 @@ async function loadBotLog() {
 }
 load().catch(() => {}); loadBotLog().catch(() => {});
 setInterval(() => { if (!document.hidden) { load().catch(() => {}); loadBotLog().catch(() => {}); } }, 15000);
+</script>
+<script>
+// 🔄 نفس زر "تحديث لايف" اللي فوق: يسحب المحفظة من سهم ويحدّث الكروت
+function liveNow(b){
+  try{ const pb = window.parent.document.getElementById('liveBtn'); if (pb && !pb.disabled) { pb.click(); b.disabled = true; b.textContent = '⏳ بيسحب من سهم...'; return; } }catch(_){}
+  location.reload();
+}
 </script>
 </body>
 </html>

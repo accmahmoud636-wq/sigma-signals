@@ -139,6 +139,8 @@ label.l{font-size:11px;margin-bottom:4px}
 .kpi span{display:block;font-size:10px;color:var(--muted2)}.kpi b{font-family:var(--mono);font-size:13px}
 /* تبويبات الصفحة */
 .mtabs{display:flex;gap:4px;border-bottom:1px solid var(--border);margin-bottom:12px}
+.liveBtn{margin-inline-start:auto;align-self:center;flex:none;border:1px solid var(--gold,#f0b90b);background:transparent;color:var(--gold,#f0b90b);border-radius:8px;padding:7px 14px;font:700 13px inherit;font-family:inherit;cursor:pointer;white-space:nowrap}
+.liveBtn:hover{background:rgba(240,185,11,.1)}.liveBtn:disabled{opacity:.6;cursor:wait}
 .mt{background:none;border:none;border-bottom:2px solid transparent;color:var(--muted2);padding:9px 16px;font-family:var(--ar);font-size:13px;font-weight:700;cursor:pointer}
 .mt.on{color:var(--gold);border-bottom-color:var(--gold)}
 .pane{display:none}.pane.on{display:block}
@@ -228,6 +230,7 @@ body.on-dash .kpis{display:none}
     <button class="mt" data-p="an" onclick="mtab('an')">📋 التقارير</button>
     <button class="mt" data-p="mil" onclick="mtab('mil')">🎯 خطة المليون</button>
     <button class="mt" data-p="set" onclick="mtab('set')">⚙️ الإعدادات</button>
+    <button class="liveBtn" id="liveBtn" onclick="liveRefresh(this)" title="يسحب آخر أسعار ورصيد المحفظة من سهم ويحدّث الصفحة">🔄 تحديث لايف</button>
   </div>
 
   <!-- ===== 📊 الداشبورد ===== -->
@@ -1209,6 +1212,21 @@ function toggleTrail(el){ $('trailOn').checked=el.checked; trailUI(); post({trai
 
 async function pfRefresh(b){ b.disabled=true; b.textContent='⏳ بيحدّث...'; await fetch('/api/bot/refreshpf',{method:'POST',headers:H}).catch(()=>{}); toast('🔄 البوت بيحدّث المحفظة من سهم (حوالي 15 ثانية)');
   setTimeout(()=>{ loadPF(); }, 12000); setTimeout(()=>{ loadPF(); b.disabled=false; b.textContent='🔄 تحديث'; }, 22000); }
+
+// 🔄 تحديث لايف: البوت يسحب المحفظة من سهم، وبعدين نحدّث كل اللي على الصفحة (والصفحة المفتوحة جوه التاب)
+function reloadAll(){
+  try{ load(false); }catch(_){}
+  try{ if(typeof loadPF==='function') loadPF(); }catch(_){}
+  document.querySelectorAll('.pane.on .subpg').forEach(f=>{ try{ if(f.src) f.contentWindow.location.reload(); }catch(_){} });
+}
+async function liveRefresh(b){
+  b.disabled=true; b.textContent='⏳ بيسحب من سهم...';
+  await fetch('/api/bot/refreshpf',{method:'POST',headers:H}).catch(()=>{});
+  toast('🔄 البوت بيحدّث المحفظة من سهم (حوالي 15 ثانية)');
+  reloadAll();
+  setTimeout(reloadAll, 8000);
+  setTimeout(()=>{ reloadAll(); b.disabled=false; b.textContent='🔄 تحديث لايف'; toast('✅ اتحدّث — آخر أسعار المحفظة'); }, 18000);
+}
 
 // ===== manual actions on an open position =====
 async function posAct(id,type){
