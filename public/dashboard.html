@@ -71,6 +71,8 @@ svg{display:block}
   <div class="card" style="flex:2 1 320px">
     <h2>آخر إشارة</h2>
     <div id="ls" class="empty">—</div>
+    <div style="display:flex;justify-content:space-between;align-items:baseline;border-top:1px solid var(--line);padding-top:12px;margin-top:4px"><h2 style="font-size:15px">📜 سجل البوت</h2><a href="#" onclick="go('logs');return false">كل السجلات ←</a></div>
+    <div id="blog" style="max-height:230px;overflow-y:auto;display:flex;flex-direction:column;font-size:12px;line-height:1.6"><div class="empty">—</div></div>
   </div>
 </section>
 
@@ -200,8 +202,16 @@ async function load() {
 
 function go(t) { try { parent.mtab(t); parent.scrollTo({ top: 0 }); } catch (_) {} }
 
-load().catch(() => {});
-setInterval(() => { if (!document.hidden) load().catch(() => {}); }, 15000);
+// 📜 سجل البوت — آخر الرسايل (نفس سجل تبويب السجلات)
+async function loadBotLog() {
+  const r = await fetch('/api/bot/logs', { headers: H }); if (!r.ok) return;
+  const L = await r.json(); if (!Array.isArray(L) || !L.length) return;
+  const col = (l) => l === 'error' ? 'var(--red)' : l === 'warn' ? 'var(--gold2)' : 'var(--text)';
+  $('blog').innerHTML = L.slice(0, 40).map((l) => '<div style="padding:6px 0;border-bottom:1px solid var(--line);color:' + col(l.level) + '"><span class="num" style="color:var(--muted);margin-left:6px">' +
+    new Date(l.at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) + '</span>' + esc(l.msg) + '</div>').join('');
+}
+load().catch(() => {}); loadBotLog().catch(() => {});
+setInterval(() => { if (!document.hidden) { load().catch(() => {}); loadBotLog().catch(() => {}); } }, 15000);
 </script>
 </body>
 </html>
