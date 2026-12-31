@@ -504,15 +504,27 @@ async function checkSelling(col) {
     const avail = h ? Number(h.enableAmount != null ? h.enableAmount : cur) : 0;
     const left = Math.max(0, (Number(p.holdBefore) || Number(p.sellQty)) - Number(p.sellQty));
     const mins = (Date.now() - sentAt) / 60000;
-    if (cur <= left) {
+    let sold = cur <= left, gone = avail >= Number(p.sellQty) && mins > 2, partEx = 0;
+    // ➕ فيه صفقة تانية على نفس السهم (متوسط): الكمية المجمعة ممكن تتغير بسببها — بنحكم من أمر البيع بتاع الصفقة دي نفسه
+    const othersN = await col.countDocuments({ _id: { $ne: p._id }, symbol: p.symbol, market: p.market, status: { $in: ['open', 'closing', 'selling', 'pending'] } });
+    if (othersN && p.sellOrderId) {                       // (من غير رقم أمر — زي البيع من المتصفح — بنفضل على الطريقة القديمة)
+      const pfo = await mongoose.connection.collection('sahmportfolio').findOne({ key: 'sahm' }, { projection: { [`${p.market}.queryTodayOrder`]: 1 } });
+      const orders = pfo && pfo[p.market] && pfo[p.market].queryTodayOrder;
+      const so = Array.isArray(orders) ? orders.find((o) => String(o.id) === String(p.sellOrderId)) : null;
+      if (!so) { if (mins > 3 && !p.sellWarned) { await col.updateOne({ _id: p._id }, { $set: { sellWarned: true } }); tgButtons(`⏳ <b>${p.symbol}: مش لاقي أمر البيع في أوامر اليوم</b> — اتأكد من سهم ← الأوامر`, posButtons(p._id), 'warn'); } continue; }
+      sold = Number(so.businessAmount) >= Number(p.sellQty);
+      gone = !sold && /cancel|reject|expire|fail|مبطل|ملغ|مرفوض|منته/i.test(String(so.statusDesc || '') + ' ' + String(so.status || ''));
+      if (gone) partEx = Number(so.businessAmount) || 0;   // جزء اتباع قبل ما الأمر يتلغي
+    }
+    if (sold) {
       const px = Number(p.exitPrice) || Number(p.lastPrice) || Number(p.entry);
       const pnl = (px - p.entry) * p.sellQty + (Number(p.halfPnl) || 0), pct = ((px - p.entry) / p.entry) * 100;
       await col.updateOne({ _id: p._id }, { $set: { status: 'closed', closedAt: new Date(), pnl, pct } });
       const r = p.reason || '';
       tg(`${r === '🛑 الوقف' ? '🛑' : r.startsWith('📈') ? '📈' : '✅'} <b>اتباع فعلاً: ${p.symbol}</b> — ${r}\nكمية ${p.sellQty} | دخول ${p.entry} → خروج ~${px}\n${pnl >= 0 ? '🟢' : '🔴'} ${pnl.toFixed(2)}$ (${pct.toFixed(2)}%) تقريبي قبل العمولة`);
-    } else if (avail >= Number(p.sellQty) && mins > 2) {
+    } else if (gone) {
       // الأسهم مش محجوزة لأمر بيع = الأمر اترفض أو اتلغى في سهم → نرجع نتابعها
-      await col.updateOne({ _id: p._id }, { $set: { status: 'open', tries: (p.tries || 0) + 1 }, $unset: { sellSentAt: '' } });
+      await col.updateOne({ _id: p._id }, { $set: { status: 'open', tries: (p.tries || 0) + 1, ...(partEx > 0 ? { qty: Math.max(1, Number(p.sellQty) - partEx) } : {}) }, $unset: { sellSentAt: '', sellOrderId: '' } });
       tgButtons(`⚠️ <b>${p.symbol}: أمر البيع اتلغى أو اترفض في سهم</b> — السهم لسه معاك (${cur} سهم)\nرجعت أتابعه بالهدف والوقف`, posButtons(p._id), 'warn');
     } else if (mins > 3 && !p.sellWarned) {
       await col.updateOne({ _id: p._id }, { $set: { sellWarned: true } });
@@ -733,16 +745,20 @@ async function checkRest(p, col) {
   let cur = h ? Number(h.currentAmount || 0) : 0;
   const q = Number(p.qty) || 0;
   // ➕ فيه صفقة تانية على نفس السهم (متوسط): كمية المحفظة مجمعة، فبنعرف اللي اتباع من أوامر الهدف بتاعة الصفقة دي نفسها
-  const others = await col.countDocuments({ _id: { $ne: p._id }, symbol: p.symbol, market: p.market, status: { $in: ['open', 'closing', 'selling', 'pending'] } });
-  if (others) {
+  const othersL = await col.find({ _id: { $ne: p._id }, symbol: p.symbol, market: p.market, status: { $in: ['open', 'closing', 'selling', 'pending'] } }).toArray();
+  if (othersL.length) {
     const pfo = await mongoose.connection.collection('sahmportfolio').findOne({ key: 'sahm' }, { projection: { [`${p.market}.queryTodayOrder`]: 1 } });
     const orders = pfo && pfo[p.market] && pfo[p.market].queryTodayOrder;
-    if (!Array.isArray(orders)) return false;
     const ids = new Set((p.restIds || []).map(String));
-    const mine = orders.filter((o) => ids.has(String(o.id)));
-    if (!mine.length) return false;
-    const ex = mine.reduce((a, o) => a + (Number(o.businessAmount) || 0), 0);
-    cur = Math.max(0, (Number(p.qty0) || q) - ex);
+    const mine = Array.isArray(orders) ? orders.filter((o) => ids.has(String(o.id))) : [];
+    if (mine.length) {
+      const ex = mine.reduce((a, o) => a + (Number(o.businessAmount) || 0), 0);
+      cur = Math.max(0, (Number(p.qty0) || q) - ex);
+    } else {
+      // أوامر الهدف مش في أوامر النهارده (اتحطت يوم تاني) → من المحفظة ناقص كمية الصفقات التانية
+      const oq = othersL.filter((o) => o.status !== 'pending').reduce((a, o) => a + (Number(o.qty) || 0), 0);
+      cur = Math.max(0, cur - oq);
+    }
   }
   if (cur >= q) return false;
   const legs = p.restLegs || [];
@@ -895,7 +911,7 @@ async function monitorPositions() {
         const before = Number(h.currentAmount != null ? h.currentAmount : have) || have;
         const so = await sellNow(p.symbol, p.qty, px), mkt = so.mkt; px = so.price || px;
         // الأمر اتبعت بس — مش معناه إنه اتباع. الصفقة بتتقفل لما السهم يخرج فعلاً من المحفظة (checkPending)
-        await col.updateOne({ _id: p._id }, { $set: { status: 'selling', sellSentAt: new Date(), sellQty: p.qty, holdBefore: before, exitPrice: px, sellLimit: round(px * 0.98), orderType: mkt ? 'market' : 'limit', sellWarned: false } });
+        await col.updateOne({ _id: p._id }, { $set: { status: 'selling', sellSentAt: new Date(), sellQty: p.qty, holdBefore: before, sellOrderId: so.orderId != null ? String(so.orderId) : null, exitPrice: px, sellLimit: round(px * 0.98), orderType: mkt ? 'market' : 'limit', sellWarned: false } });
         tg(`📨 <b>أمر بيع ${p.symbol} اتبعت لسهم</b> — ${reason}\nكمية ${p.qty} | بسعر السوق (محدد ${round(px * 0.98)} تحت آخر سعر ${px})\n⏳ مستني التنفيذ — هبعتلك ✅ أول ما يتباع فعلاً`);
         setTimeout(() => { if (!working) refreshPortfolio().catch(() => {}); }, 8000);
       } catch (e) {
