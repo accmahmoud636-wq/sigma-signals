@@ -184,6 +184,7 @@ body.on-dash .kpis{display:none}
 .ch-iv.on{color:var(--gold);border-color:var(--gold)}
 </style>
 <script src="/nav.js" defer></script>
+<link rel="stylesheet" href="/theme.css">
 </head>
 <body>
 <header>
@@ -357,6 +358,10 @@ body.on-dash .kpis{display:none}
       <div class="hint">نتيجة المؤشر نفسه من سعر الإشارة لحد الخروج (تنبيه EXIT أو الهدف أو الوقف) — سواء البوت اشترى أو لأ. "أعلى صعود" = أعلى سعر وصله السهم بعد الإشارة.</div>
       <h3 class="h3">ملخص كل مؤشر</h3>
       <div class="tw"><table class="pf-tbl"><thead><tr><th>المؤشر</th><th>إشارات</th><th>مقفولة</th><th>ربح / خسارة</th><th>نسبة النجاح</th><th>متوسط الصفقة</th><th>مجموع %</th><th>متوسط أعلى صعود</th><th>اتنفذت في المحفظة</th><th>متوسط المحفظة</th></tr></thead><tbody id="spSum"></tbody></table></div>
+      <h3 class="h3">🧾 آخر <select class="sel" id="spLastN" style="width:auto;display:inline-block;padding:2px 6px" onchange="spDraw()"><option>10</option><option>20</option><option>50</option></select> صفقات اتنفذت في المحفظة (اتشرت واتباعت فعلاً)</h3>
+      <div class="hint">من الصفقات المقفولة في المحفظة بس — جوه الفترة اللي فوق (لو الصفقات أقل من العدد، اختار فترة أطول). المبالغ تقريبية قبل العمولة.</div>
+      <div class="tw"><table class="pf-tbl"><thead><tr><th>المؤشر</th><th>صفقات</th><th>ربح / خسارة</th><th>نسبة النجاح</th><th>متوسط الصفقة</th><th>مجموع %</th><th>صافي $</th><th>أحسن</th><th>أسوأ</th></tr></thead><tbody id="spLast"></tbody></table></div>
+      <div class="tw" style="max-height:340px;overflow-y:auto;margin-top:6px"><table class="pf-tbl"><thead><tr><th>التاريخ</th><th>السهم</th><th>المؤشر</th><th>دخول</th><th>خروج</th><th>سبب البيع</th><th>% المحفظة</th><th>$</th></tr></thead><tbody id="spLastRows"></tbody></table></div>
       <h3 class="h3">كل الإشارات <span class="hint" id="spCnt"></span></h3>
       <div class="tw" style="max-height:520px;overflow-y:auto"><table class="pf-tbl"><thead><tr><th>التاريخ</th><th>السهم</th><th>المؤشر</th><th>دخول</th><th>خروج</th><th>الحالة</th><th>% المؤشر</th><th>أعلى صعود</th><th>المحفظة</th><th>% المحفظة</th></tr></thead><tbody id="spRows"></tbody></table></div>
     </div>
@@ -1446,6 +1451,26 @@ function spDraw() {
       '<td>' + (cl.length ? Math.round(w / cl.length * 100) + '%' : '—') + '</td><td>' + spPc(spAvg(pc)) + '</td><td>' + spPc(pc.length ? pc.reduce((x, y) => x + y, 0) : null) + '</td>' +
       '<td>' + spPc(spAvg(pk)) + '</td><td>' + execd + '</td><td>' + spPc(spAvg(ex)) + '</td></tr>';
   }).join('') || '<tr><td colspan="10" class="hint">مفيش إشارات في الفترة دي</td></tr>';
+  // 🧾 آخر N صفقات اتنفذت في المحفظة (مقفولة فعلاً) — لكل مؤشر
+  const N = +($('spLastN').value || 10);
+  const done = SP.filter((x) => (!fs || (x.strategy || '—') === fs) && x.pos && x.pos.status === 'closed' && x.pos.pct != null)
+    .sort((a, b) => new Date(b.receivedAt) - new Date(a.receivedAt));
+  const gl = {};
+  done.forEach((x) => { const k = x.strategy || '—'; (gl[k] = gl[k] || []); if (gl[k].length < N) gl[k].push(x); });
+  const usd = (v) => v == null || !isFinite(v) ? '—' : '<b style="color:' + (v > 0 ? 'var(--green)' : v < 0 ? 'var(--red)' : 'var(--muted2)') + '">' + (v > 0 ? '+' : '') + v.toFixed(2) + '$</b>';
+  $('spLast').innerHTML = Object.entries(gl).sort((a, b) => b[1].length - a[1].length).map(([k, a]) => {
+    const pc = a.map((x) => +x.pos.pct), w = pc.filter((v) => v > 0).length, l = a.length - w;
+    const pn = a.map((x) => x.pos.pnl).filter((v) => v != null && isFinite(v));
+    return '<tr><td><b>' + spE(k) + '</b></td><td>' + a.length + (a.length < N ? ' <span class="hint">(من ' + N + ')</span>' : '') + '</td><td><span style="color:var(--green)">' + w + '</span> / <span style="color:var(--red)">' + l + '</span></td>' +
+      '<td>' + Math.round(w / a.length * 100) + '%</td><td>' + spPc(spAvg(pc)) + '</td><td>' + spPc(pc.reduce((x, y) => x + y, 0)) + '</td>' +
+      '<td>' + usd(pn.length ? pn.reduce((x, y) => x + y, 0) : null) + '</td><td>' + spPc(Math.max(...pc)) + '</td><td>' + spPc(Math.min(...pc)) + '</td></tr>';
+  }).join('') || '<tr><td colspan="9" class="hint">مفيش صفقات اتنفذت واتقفلت في الفترة دي</td></tr>';
+  const lastRows = Object.values(gl).flat().sort((a, b) => new Date(b.receivedAt) - new Date(a.receivedAt));
+  $('spLastRows').innerHTML = lastRows.map((x) => {
+    const d = new Date(x.receivedAt);
+    return '<tr><td>' + d.toLocaleDateString('en-CA') + ' ' + d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) + '</td><td><b>' + spE(x.symbol) + '</b></td><td>' + spE(x.strategy) + '</td>' +
+      '<td>' + spP(x.pos.entry) + '</td><td>' + spP(x.pos.exitPrice) + '</td><td>' + spE(x.pos.reason || '—') + '</td><td>' + spPc(+x.pos.pct) + '</td><td>' + usd(x.pos.pnl) + '</td></tr>';
+  }).join('') || '<tr><td colspan="8" class="hint">—</td></tr>';
   $('spCnt').textContent = '(' + list.length + ')';
   $('spRows').innerHTML = list.map((x) => {
     const st = x.status === 'target' ? '<span style="color:var(--green)">🎯 ربح</span>' : x.status === 'stopped' ? '<span style="color:var(--red)">🛑 ' + ((spPct(x) || 0) >= 0 ? 'خروج' : 'وقف') + '</span>' : '<span style="color:var(--gold)">⏳ مفتوحة</span>';
