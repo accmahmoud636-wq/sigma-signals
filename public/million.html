@@ -59,7 +59,7 @@ svg text{font-family:'IBM Plex Mono',monospace;font-size:11px;fill:#848e9c}
     <div class="kp" style="border-color:rgba(240,185,11,.5)"><span class="lbl" id="needL">المطلوب منك النهارده</span><span class="mid num y" id="need">—</span><span class="lbl" id="need2">—</span></div>
     <div class="kp"><span class="lbl">حققت النهارده</span><span class="mid num" id="todayPnl">—</span><span class="lbl" id="todayPnl2">—</span></div>
     <div class="kp"><span class="lbl">مكانك من الخطة (تراكمي)</span><span class="mid num" id="vsPlan">—</span><span class="lbl" id="vsPlan2">—</span></div>
-    <div class="kp"><span class="lbl">هتوصل للمليون (حسب الخطة)</span><span class="mid num" id="eta">—</span><span class="lbl" id="eta2">—</span></div>
+    <div class="kp"><span class="lbl">هتوصل للمليون (حسب رصيدك الحقيقي)</span><span class="mid num" id="eta">—</span><span class="lbl" id="eta2">—</span></div>
   </section>
 
   <!-- 📒 المتابعة اليومية -->
@@ -121,7 +121,8 @@ const nextD = (s) => { const d = new Date(s + 'T12:00:00Z'); d.setUTCDate(d.getU
 function dayDate(k) { let s = P.D0; while (!isTD(s)) s = nextD(s); for (let i = 1; i < k; i++) { s = nextD(s); while (!isTD(s)) s = nextD(s); } return s; }
 // قيمة الخطة في آخر يوم k
 function planAt(n) { let v = P.S0; for (let i = 1; i <= n; i++) { v *= 1 + P.r / 100; if (P.dep && i % 21 === 0) v += +P.dep; } return v; }
-function daysTo(target) { let v = P.S0; if (v >= target) return 0; for (let i = 1; i <= 20000; i++) { v *= 1 + P.r / 100; if (P.dep && i % 21 === 0) v += +P.dep; if (v >= target) return i; } return null; }
+// عدد أيام التداول لحد الهدف، بادئ من رصيد معين ويوم معين
+function daysTo(target, from = P.S0, k0 = 0) { let v = from; if (v >= target) return k0; for (let i = k0 + 1; i <= k0 + 20000; i++) { v *= 1 + P.r / 100; if (P.dep && i % 21 === 0) v += +P.dep; if (v >= target) return i; } return null; }
 
 function fill() { $('iS0').value = P.S0 ?? ''; $('iD0').value = P.D0 ?? ''; $('iR').value = P.r; $('iDep').value = P.dep; $('iT').value = P.T; $('iY').value = P.Y; }
 function save() {
@@ -180,8 +181,16 @@ function draw() {
   $('vsPlan').innerHTML = Math.abs(gap) < 0.005 ? '<span class="y">على الخطة</span>' : '<span class="' + cls(gap) + '">' + (gap >= 0 ? '+' : '-') + usd(Math.abs(gap), 2) + '</span>';
   $('vsPlan2').textContent = (gap >= 0 ? 'متقدم' : 'متأخر') + ' — رصيدك ' + usd(balNow, 2) + ' والمفروض ' + usd(last ? last.want : P.S0, 2);
   const nT = daysTo(T);
-  $('eta').textContent = nT == null ? 'مش هتوصل' : fmtD(dayDate(nT));
-  $('eta2').textContent = nT == null ? 'زوّد الربح اليومي أو الإيداع' : nT + ' يوم تداول (~' + (nT / 252).toFixed(1) + ' سنة) — فاضل ' + Math.max(0, nT - kNow);
+  // ⏱️ التاريخ المتوقع بناءً على رصيدك الحقيقي: متقدم = التاريخ بيقرب، متأخر = بيبعد
+  const nA = daysTo(T, balNow, kNow);
+  const lag = last && P.r > 0 ? Math.log(last.want / balNow) / Math.log(1 + P.r / 100) : 0; // موجب = متأخر بكام يوم
+  const lagTxt = (d) => { const a = Math.abs(d); return a < 10 ? a.toFixed(1) : Math.round(a).toString(); };
+  if (nA == null) { $('eta').textContent = 'مش هتوصل'; $('eta2').textContent = 'زوّد الربح اليومي أو الإيداع'; }
+  else {
+    $('eta').textContent = fmtD(dayDate(nA));
+    const st = Math.abs(lag) < 0.05 ? '<span class="y">✔ على الخطة</span>' : lag > 0 ? '<b class="r">⏳ متأخر ~' + lagTxt(lag) + ' يوم</b>' : '<b class="g">🚀 متقدم ~' + lagTxt(lag) + ' يوم</b>';
+    $('eta2').innerHTML = st + ' — تاريخ الخطة الأصلي ' + (nT == null ? '—' : fmtD(dayDate(nT))) + ' · فاضل ' + Math.max(0, nA - kNow) + ' يوم تداول';
+  }
   $('dayInfo').textContent = 'يوم ' + kNow + ' من ' + (nT ?? '—') + ' — ربح ' + P.r + '% مركّب كل يوم';
 
   $('days').innerHTML = ROWS.slice().reverse().map((r) => '<tr' + (r.s === today ? ' class="next"' : '') + '><td class="num">' + r.k + '</td><td>' + fmtS(r.s) + '</td><td class="num">' + usd(r.goal, 2) + '</td><td class="num">' + usd(r.need, 2) + '</td><td class="num ' + cls(r.got) + '">' + sgn(r.got) + (r.got >= r.need && r.got > 0 ? ' ✅' : '') + '</td><td class="num">' + usd(r.bal, 2) + '</td><td class="num m">' + usd(r.want, 2) + '</td><td class="num ' + cls(r.gap) + '">' + (Math.abs(r.gap) < 0.005 ? '—' : (r.gap >= 0 ? '▲ ' : '▼ ') + usd(Math.abs(r.gap), 2)) + '</td></tr>').join('') || '<tr><td colspan="8" class="m">لسه مفيش أيام تداول من تاريخ البداية</td></tr>';
