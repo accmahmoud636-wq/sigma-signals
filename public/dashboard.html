@@ -37,6 +37,23 @@ a{color:var(--gold)}a:hover{color:var(--gold2)}
 .btn{min-height:44px;padding:0 18px;border-radius:10px;border:1px solid var(--border2);background:#131A23;color:var(--text);font:600 14px var(--ar);display:inline-flex;align-items:center;text-decoration:none}
 .empty{color:var(--muted);font-size:14px;padding:12px 0}
 svg{display:block}
+/* 📈 كروت الصفقات المفتوحة: أخضر لو كسبانة، أحمر لو خسرانة */
+.pcards{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px}
+.pc{display:flex;flex-direction:column;gap:10px;padding:16px;border-radius:12px;border:1px solid var(--line);background:var(--card2);color:var(--text);text-decoration:none;transition:transform .12s,border-color .12s}
+.pc:hover{transform:translateY(-1px)}
+.pc.win{background:rgba(14,203,129,.08);border-color:rgba(14,203,129,.45)}
+.pc.loss{background:rgba(246,70,93,.08);border-color:rgba(246,70,93,.45)}
+.pc-h{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.pc-sym{font-size:22px;font-weight:700}
+.pc-st{font-size:11px;color:var(--muted)}
+.pc-pl{display:flex;justify-content:space-between;align-items:baseline}
+.pc-pct{font-size:28px;font-weight:700}
+.pc-usd{font-size:17px;font-weight:700}
+.pc.win .pc-pct,.pc.win .pc-usd{color:var(--green)}
+.pc.loss .pc-pct,.pc.loss .pc-usd{color:var(--red)}
+.pc-g{display:grid;grid-template-columns:1fr 1fr;gap:6px 12px;font-size:12px;color:var(--muted);border-top:1px solid var(--line);padding-top:10px}
+.pc-g b{color:var(--text);font-weight:600}
+.pc-g .g b{color:var(--green)}.pc-g .r b{color:var(--red)}
 </style>
 <link rel="stylesheet" href="/theme.css">
 </head>
@@ -49,7 +66,7 @@ svg{display:block}
 <!-- 1) المفتوح الآن — أهم حاجة -->
 <section class="card">
   <div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:8px"><h2>المفتوح الآن</h2><a href="#" onclick="go('trade');return false">الشارت والتحكم ←</a></div>
-  <div id="opl" style="display:flex;flex-direction:column"></div>
+  <div id="opl" class="pcards"></div>
 </section>
 
 <!-- 2) الأرقام الأساسية -->
@@ -182,13 +199,20 @@ async function load() {
       '<div class="lbl" style="font-size:12px">درجة الإشارة من 100 هتظهر هنا لما نضيفها للسيرفر.</div>';
   }
 
-  // المفتوح الآن: سطر لكل صفقة
+  // المفتوح الآن: كارت لكل صفقة — أخضر لو كسبانة، أحمر لو خسرانة
   $('opl').innerHTML = pos.length ? pos.map((x) => {
-    const lp = x.lastPrice || x.entry, c = (lp / x.entry - 1) * 100;
-    return '<a href="#" onclick="go(\'trade\');return false" style="display:flex;flex-wrap:wrap;gap:16px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line);color:var(--text);text-decoration:none;font-size:14px">' +
-      '<b class="num" style="min-width:70px">' + esc(x.symbol) + '</b><span class="num ' + cls(c) + '" style="min-width:70px">' + pct(c) + '</span>' +
-      '<span class="sub">دخول <span class="num">' + px(x.entry) + '</span></span><span class="sub">الوقف <span class="num r">' + px(x.sl) + '</span></span>' +
-      '<span class="sub">الهدف <span class="num g">' + px(x.tp) + '</span></span>' + (x.status !== 'open' ? '<span class="y">بيتباع…</span>' : '') + '</a>';
+    const en = Number(x.entry) || 0, lp = Number(x.lastPrice) || en, q = Number(x.qty) || 0;
+    const c = en ? (lp / en - 1) * 100 : 0, usd = (lp - en) * q;
+    const k = c > 0.05 ? 'win' : c < -0.05 ? 'loss' : '';
+    const dist = (v) => en && v ? ' <span style="opacity:.7">(' + ((v / en - 1) * 100 >= 0 ? '+' : '') + ((v / en - 1) * 100).toFixed(1) + '%)</span>' : '';
+    return '<a href="#" class="pc ' + k + '" onclick="go(\'trade\');return false">' +
+      '<div class="pc-h"><span class="pc-sym num">' + esc(x.symbol) + '</span><span class="pc-st">' + esc(x.strategy || '') + (x.status !== 'open' ? ' · <span class="y">بيتباع…</span>' : '') + '</span></div>' +
+      '<div class="pc-pl"><span class="pc-pct num">' + (c >= 0 ? '+' : '') + c.toFixed(2) + '%</span><span class="pc-usd num">' + (usd >= 0 ? '+' : '-') + '$' + Math.abs(usd).toFixed(2) + '</span></div>' +
+      '<div class="pc-g">' +
+        '<span>الكمية <b class="num">' + q + '</b></span><span>قيمة الصفقة <b class="num">$' + (en * q).toFixed(2) + '</b></span>' +
+        '<span>دخول <b class="num">' + px(en) + '</b></span><span>الحالي <b class="num">' + px(lp) + '</b></span>' +
+        '<span class="g">الهدف <b class="num">' + px(x.tp) + '</b>' + dist(x.tp) + '</span><span class="r">الوقف <b class="num">' + px(x.sl) + '</b>' + dist(x.sl) + '</span>' +
+      '</div></a>';
   }).join('') : '<div class="empty">مفيش صفقات مفتوحة</div>';
 
   // جدول اليوم
