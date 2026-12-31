@@ -142,6 +142,10 @@ label.l{font-size:11px;margin-bottom:4px}
 .mt{background:none;border:none;border-bottom:2px solid transparent;color:var(--muted2);padding:9px 16px;font-family:var(--ar);font-size:13px;font-weight:700;cursor:pointer}
 .mt.on{color:var(--gold);border-bottom-color:var(--gold)}
 .pane{display:none}.pane.on{display:block}
+.lg2{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(300px,1fr);gap:12px;align-items:stretch}
+.lg2>.card{margin-bottom:12px;display:flex;flex-direction:column}
+.lg2 .scroll{flex:1;max-height:520px}
+@media(max-width:1000px){.lg2{grid-template-columns:1fr}}
 .subpg{display:block;width:100%;min-height:600px;border:0;background:transparent;margin-bottom:12px}
 body.on-dash .kpis{display:none}
 .tools{display:grid;grid-template-columns:1fr 1fr;gap:6px}.tools .btn{font-size:12px;padding:7px}
@@ -306,6 +310,8 @@ body.on-dash .kpis{display:none}
 
   <!-- ===== 🧾 السجلات ===== -->
   <section class="pane" id="p-logs">
+    <!-- سجل التداول (يمين) + سجل البوت (شمال) جنب بعض — عشان السجل يبان من غير ما تنزل -->
+    <div class="lg2">
     <div class="card">
       <div class="row-h">
         <h2>🧾 سجل التداول</h2>
@@ -326,16 +332,15 @@ body.on-dash .kpis{display:none}
         </table>
       </div>
     </div>
-    <div class="g11">
       <div class="card">
-        <div class="row-h"><h2>📡 تنبيهات TradingView</h2><button class="pf-tab" onclick="loadWH()">🔄</button></div>
-        <div class="hint">لو التنبيه طلع في TradingView ومش ظاهر هنا → المشكلة في إعدادات التنبيه (Webhook URL).</div>
-        <div class="scroll" style="margin-top:6px"><table class="pf-tbl"><thead><tr><th>الوقت</th><th>النتيجة</th><th>الرسالة</th></tr></thead><tbody id="whLog"></tbody></table></div>
-      </div>
-      <div class="card">
-        <h2>📜 سجل البوت</h2>
+        <div class="row-h"><h2>📜 سجل البوت</h2></div>
         <div class="scroll" id="logs"><div class="log" style="color:var(--muted2)">لا يوجد سجل بعد</div></div>
       </div>
+    </div>
+    <div class="card">
+      <div class="row-h"><h2>📡 تنبيهات TradingView</h2><button class="pf-tab" onclick="loadWH()">🔄</button></div>
+      <div class="hint">لو التنبيه طلع في TradingView ومش ظاهر هنا → المشكلة في إعدادات التنبيه (Webhook URL).</div>
+      <div class="scroll" style="margin-top:6px"><table class="pf-tbl"><thead><tr><th>الوقت</th><th>النتيجة</th><th>الرسالة</th></tr></thead><tbody id="whLog"></tbody></table></div>
     </div>
   </section>
 
