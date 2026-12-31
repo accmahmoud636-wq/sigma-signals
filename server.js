@@ -900,11 +900,24 @@ async function handleWebhook(req, res) {
       return res.json({ ok: true, exit: r.modifiedCount || 0 });
     }
 
-    // 🚫 صفقة واحدة بس لكل سهم: لو البوت لسه شايل السهم (مفتوحة أو أمر شراء مستني) — إشارة الشراء الجديدة بتتجاهل
+    // 🚫 صفقة واحدة بس لكل سهم من نفس الاستراتيجية — إشارة شراء جديدة من نفس الاستراتيجية بتتجاهل
+    // ➕ متوسط: إشارة من استراتيجية تانية مسموحة (بحد أقصى صفقتين على السهم) — كل صفقة بهدفها ووقفها، والكاش بيتفحص في البوت
     if (data.action.toUpperCase() === 'BUY') {
       const symU = data.symbol.toUpperCase();
-      const busy = await mongoose.connection.collection('botpositions').findOne({ symbol: symU, status: { $in: ['open', 'pending'] } });
-      if (busy) { wlog('🚫 تجاهل BUY ' + symU + ' — فيه صفقة لسه ' + (busy.status === 'open' ? 'مفتوحة' : 'مستنية التنفيذ') + ' على نفس السهم'); return res.json({ ok: true, ignored: 'position-open' }); }
+      const strat = String(data.strategy || '');
+      const busyL = await mongoose.connection.collection('botpositions').find({ symbol: symU, status: { $in: ['open', 'pending'] } }).toArray();
+      if (busyL.length) {
+        const sids = busyL.map((b) => b.signalId).filter(Boolean);
+        const sigs = sids.length ? await Signal.find({ _id: { $in: sids } }).select('strategy').lean() : [];
+        const stratOf = (b) => b.strategy || ((sigs.find((x) => String(x._id) === String(b.signalId)) || {}).strategy) || '';
+        const same = !strat || busyL.some((b) => { const s = stratOf(b); return !s || s === strat; });
+        const busy = busyL[0];
+        if (same || busyL.length >= 2) {
+          wlog('🚫 تجاهل BUY ' + symU + ' — فيه صفقة لسه ' + (busy.status === 'open' ? 'مفتوحة' : 'مستنية التنفيذ') + ' على نفس السهم' + (busyL.length >= 2 ? ' (صفقتين — الحد الأقصى)' : ' من نفس الاستراتيجية'));
+          return res.json({ ok: true, ignored: 'position-open' });
+        }
+        wlog('➕ BUY ' + symU + ' تاني (متوسط) — من استراتيجية مختلفة: ' + strat + ' / المفتوحة: ' + busyL.map(stratOf).join(', '));
+      }
     }
 
     if (['STOPPED','CLOSED','CLOSE'].includes(data.action.toUpperCase())) {
