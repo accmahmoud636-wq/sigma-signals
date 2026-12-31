@@ -1336,11 +1336,13 @@ async function mergeOpenPositions() {
   const col = mongoose.connection.collection('botpositions');
   const open = await col.find({ status: 'open' }).sort({ openedAt: 1 }).toArray();
   const groups = {};
-  for (const o of open) (groups[(o.market || 'US') + ':' + o.symbol] = groups[(o.market || 'US') + ':' + o.symbol] || []).push(o);
+  // ➕ صفقات من استراتيجيات مختلفة على نفس السهم (متوسط) ما بتتدمجش — كل واحدة بهدفها ووقفها
+  for (const o of open) { const k = (o.market || 'US') + ':' + o.symbol + ':' + (o.strategy || ''); (groups[k] = groups[k] || []).push(o); }
   let st = null;
   for (const k of Object.keys(groups)) {
     const g = groups[k];
     if (g.length < 2) continue;
+    if (g.some((o) => o.restOn)) continue;   // 📌 عليها أوامر هدف مستنية في سهم — الدمج بيلخبطها (نفس قاعدة البوت)
     if (!st) st = (await BotSettings.findOne({ key: 'sahm' }).lean()) || {};
     const [base, ...rest] = g;
     const qty = g.reduce((a, o) => a + (Number(o.qty) || 0), 0);
