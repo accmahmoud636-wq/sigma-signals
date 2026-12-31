@@ -573,10 +573,14 @@ async function checkPending(col) {
   // نشيل الزيادة من المتابعة من غير بيع — عشان البوت ما يبيعش نفس الأسهم مرتين
   const open = await col.find({ status: 'open' }).sort({ openedAt: 1 }).toArray();
   const seen = {};
+  // ➕ سهم عليه صفقات من استراتيجيات مختلفة (متوسط): الكمية المجمعة بتتوزع بأوامر الهدف — ما نلمسهاش هنا
+  const stratsBy = {};
+  for (const o of open) { const k = o.market + ':' + o.symbol; (stratsBy[k] = stratsBy[k] || new Set()).add(o.strategy || ''); }
   for (const o of open) {
     const holds = await holdsOf(o.market);
     if (!holds) continue;
     const k = o.market + ':' + o.symbol;
+    if (stratsBy[k].size > 1) continue;
     if (seen[k] == null) {
       const h = holds.find((x) => String(x.stockCode).toUpperCase() === o.symbol);
       seen[k] = h ? Number(h.currentAmount || h.enableAmount || 0) : 0;
@@ -643,7 +647,8 @@ async function adoptUntracked(col) {
 async function mergeSameSymbol(col) {
   const open = await col.find({ status: 'open' }).sort({ openedAt: 1 }).toArray();
   const groups = {};
-  for (const o of open) (groups[o.market + ':' + o.symbol] = groups[o.market + ':' + o.symbol] || []).push(o);
+  // ➕ صفقات من استراتيجيات مختلفة على نفس السهم (متوسط) ما بتتدمجش — كل واحدة بهدفها ووقفها
+  for (const o of open) { const k = o.market + ':' + o.symbol + ':' + (o.strategy || ''); (groups[k] = groups[k] || []).push(o); }
   for (const k of Object.keys(groups)) {
     const g = groups[k];
     if (g.length < 2) continue;
@@ -725,8 +730,20 @@ async function checkRest(p, col) {
   const at0 = await pfAt(p.market);
   if (Date.now() - at0 > 30000 || at0 < new Date(p.filledAt || p.openedAt || 0).getTime() + 10000) return false;
   const h = holds.find((x) => String(x.stockCode).toUpperCase() === p.symbol);
-  const cur = h ? Number(h.currentAmount || 0) : 0;
+  let cur = h ? Number(h.currentAmount || 0) : 0;
   const q = Number(p.qty) || 0;
+  // ➕ فيه صفقة تانية على نفس السهم (متوسط): كمية المحفظة مجمعة، فبنعرف اللي اتباع من أوامر الهدف بتاعة الصفقة دي نفسها
+  const others = await col.countDocuments({ _id: { $ne: p._id }, symbol: p.symbol, market: p.market, status: { $in: ['open', 'closing', 'selling', 'pending'] } });
+  if (others) {
+    const pfo = await mongoose.connection.collection('sahmportfolio').findOne({ key: 'sahm' }, { projection: { [`${p.market}.queryTodayOrder`]: 1 } });
+    const orders = pfo && pfo[p.market] && pfo[p.market].queryTodayOrder;
+    if (!Array.isArray(orders)) return false;
+    const ids = new Set((p.restIds || []).map(String));
+    const mine = orders.filter((o) => ids.has(String(o.id)));
+    if (!mine.length) return false;
+    const ex = mine.reduce((a, o) => a + (Number(o.businessAmount) || 0), 0);
+    cur = Math.max(0, (Number(p.qty0) || q) - ex);
+  }
   if (cur >= q) return false;
   const legs = p.restLegs || [];
   const avgPx = legs.length ? legs.reduce((a, l) => a + l.px * l.qty, 0) / legs.reduce((a, l) => a + l.qty, 0) : Number(p.tp);
@@ -2542,7 +2559,7 @@ async function handle(sig, Signals) {
     if (r.status === 'sent') for (const ms of [5000, 15000, 30000]) setTimeout(() => { if (!working) refreshPortfolio().catch(() => {}); }, ms);
     // حتى لو سهم ردّت برفض بنسجّل المركز "rejected" — لو اتضح إنه اتنفذ، فحص التنفيذ هيفتحه ويراقبه عادي
     if (r.status === 'sent' || r.status === 'rejected') await mongoose.connection.collection('botpositions').insertOne({
-      symbol: r.symbol, qty: r.qty, entry: r.limit, tp: r.tp, tp1: r.tp1 || null, tps: r.tps || null, sl: r.sl, tpSrc: r.tpSrc, signalId: sig._id,
+      symbol: r.symbol, qty: r.qty, entry: r.limit, tp: r.tp, tp1: r.tp1 || null, tps: r.tps || null, sl: r.sl, tpSrc: r.tpSrc, signalId: sig._id, strategy: sig.strategy || null,
       market: C.market === 'SA' ? 'SA' : 'US', status: r.status === 'sent' ? 'pending' : 'rejected', openedAt: new Date(), orderPrice: r.limit });
     await Signals.updateOne({ _id: sig._id }, { $set: { tradeResult: { broker: 'sahm', ...r, at: new Date() } } });
     if (r.status === 'rejected') return tg(`⛔ <b>سهم رفضت أمر الشراء: ${r.symbol}</b>\n${r.reason}\nكمية ${r.qty} | محدد $${r.limit}`, 'warn');
@@ -2570,7 +2587,7 @@ async function handle(sig, Signals) {
     if (confirmClicked && bi && String(bi.symbol).toUpperCase() === String(sig.symbol).toUpperCase()) {
       confirmClicked = false; lastBuyInfo = null;
       await mongoose.connection.collection('botpositions').insertOne({
-        symbol: bi.symbol, qty: bi.qty, entry: bi.limit, tp: bi.tp, tp1: bi.tp1 || null, tps: bi.tps || null, sl: bi.sl, tpSrc: bi.tpSrc, signalId: sig._id,
+        symbol: bi.symbol, qty: bi.qty, entry: bi.limit, tp: bi.tp, tp1: bi.tp1 || null, tps: bi.tps || null, sl: bi.sl, tpSrc: bi.tpSrc, signalId: sig._id, strategy: sig.strategy || null,
         market: C.market === 'SA' ? 'SA' : 'US', status: 'rejected', openedAt: new Date(), orderPrice: bi.limit, afterError: e.message.slice(0, 120) });
       const st2 = loadState(); st2.trades++; st2.symbols.push(sig.symbol); saveState(st2);
       for (const ms of [5000, 15000, 30000]) setTimeout(() => { if (!working) refreshPortfolio().catch(() => {}); }, ms);
