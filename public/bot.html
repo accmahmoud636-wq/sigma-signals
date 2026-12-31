@@ -226,12 +226,18 @@ body.on-dash .kpis{display:none}
     <button class="mt" data-p="trade" onclick="mtab('trade')">📈 الصفقات</button>
     <button class="mt" data-p="logs" onclick="mtab('logs')">🧾 السجلات</button>
     <button class="mt" data-p="an" onclick="mtab('an')">📋 التقارير</button>
+    <button class="mt" data-p="mil" onclick="mtab('mil')">🎯 خطة المليون</button>
     <button class="mt" data-p="set" onclick="mtab('set')">⚙️ الإعدادات</button>
   </div>
 
   <!-- ===== 📊 الداشبورد ===== -->
   <section class="pane on" id="p-dash">
     <iframe class="subpg" id="fr-dash" data-src="/dashboard.html?embed=1" title="الداشبورد"></iframe>
+  </section>
+
+  <!-- ===== 🎯 خطة المليون ===== -->
+  <section class="pane" id="p-mil">
+    <iframe class="subpg" id="fr-mil" data-src="/million.html?embed=1" title="خطة المليون"></iframe>
   </section>
 
   <!-- ===== 📈 الصفقات ===== -->

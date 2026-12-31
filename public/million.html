@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MILLIONAIRE — خطة المليون</title>
+<style>
+:root{--bg:#0b0e11;--card:#161a1e;--card2:#1e2329;--line:#2b3139;--text:#eaecef;--muted:#848e9c;--gold:#f0b90b;--gold2:#fcd535;--green:#0ecb81;--red:#f6465d;--ar:'Tajawal',sans-serif}
+*{box-sizing:border-box}
+body{margin:0;background:transparent;color:var(--text);font-family:var(--ar);font-size:14px}
+.num{font-family:'IBM Plex Mono',monospace;direction:ltr;unicode-bidi:isolate;font-variant-numeric:tabular-nums}
+.wrap{max-width:1360px;margin:0 auto;padding:0 0 12px;display:flex;flex-direction:column;gap:16px}
+.row{display:flex;flex-wrap:wrap;gap:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px;display:flex;flex-direction:column;gap:12px;min-width:0}
+.card h2{margin:0;font-size:16px;font-weight:700}
+.lbl{font-size:12px;color:var(--muted)}
+.big{font-size:34px;font-weight:700}
+.mid{font-size:24px;font-weight:700}
+.g{color:var(--green)}.r{color:var(--red)}.y{color:var(--gold)}.m{color:var(--muted)}
+.prog{height:14px;background:var(--card2);border-radius:8px;overflow:hidden;border:1px solid var(--line)}
+.prog i{display:block;height:100%;background:linear-gradient(90deg,var(--gold),var(--gold2));border-radius:8px}
+.kp{flex:1 1 180px;background:var(--card2);border:1px solid var(--line);border-radius:10px;padding:14px;display:flex;flex-direction:column;gap:4px}
+.inp{display:flex;flex-direction:column;gap:5px;flex:1 1 150px}
+.inp input{background:var(--card2);border:1px solid var(--line);color:var(--text);border-radius:8px;padding:9px 10px;font:500 14px 'IBM Plex Mono',monospace;outline:none;direction:ltr;text-align:right}
+.inp input:focus{border-color:var(--gold)}
+.btn{border:0;border-radius:8px;padding:10px 16px;background:var(--gold);color:#181a20;font:700 14px var(--ar);cursor:pointer}
+.btn.gh{background:var(--card2);color:var(--text);border:1px solid var(--line)}
+table{width:100%;border-collapse:separate;border-spacing:0;font-size:13px}
+th,td{padding:10px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+th{color:var(--muted);font-weight:500;font-size:12px}
+tr.done td{color:var(--green)}
+tr.next td{background:rgba(240,185,11,.07)}
+.warn{border:1px solid rgba(246,70,93,.4);background:rgba(246,70,93,.08);border-radius:10px;padding:12px 14px;line-height:1.7}
+.okb{border:1px solid rgba(14,203,129,.4);background:rgba(14,203,129,.08);border-radius:10px;padding:12px 14px;line-height:1.7}
+.note{font-size:12px;color:var(--muted);line-height:1.7}
+svg text{font-family:'IBM Plex Mono',monospace;font-size:11px;fill:#848e9c}
+</style>
+<link rel="stylesheet" href="/theme.css">
+</head>
+<body>
+<script>if (window.top === window) location.replace('/bot');</script>
+<div class="wrap">
+
+  <!-- 🎯 التقدم -->
+  <section class="card">
+    <div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:8px">
+      <h2>🎯 رحلة المليون دولار</h2><span class="lbl" id="upd">بيحمّل…</span>
+    </div>
+    <div class="row" style="align-items:flex-end;justify-content:space-between">
+      <div><div class="lbl">قيمة الحساب دلوقتي</div><div class="big num" id="cur">—</div></div>
+      <div style="text-align:left"><div class="lbl">الهدف</div><div class="mid num y" id="tgtV">$1,000,000</div></div>
+    </div>
+    <div class="prog"><i id="pbar" style="width:0%"></i></div>
+    <div class="row lbl" style="justify-content:space-between"><span>اتحقق <b class="num" id="pct" style="color:var(--text)">—</b></span><span>فاضل <b class="num" id="left" style="color:var(--text)">—</b></span></div>
+  </section>
+
+  <!-- 📅 النهارده -->
+  <section class="row">
+    <div class="kp"><span class="lbl">هدف النهارده (حسب الخطة)</span><span class="mid num" id="todayGoal">—</span><span class="lbl" id="todayGoal2">—</span></div>
+    <div class="kp"><span class="lbl">ربح/خسارة النهارده</span><span class="mid num" id="todayPnl">—</span><span class="lbl" id="todayPnl2">—</span></div>
+    <div class="kp"><span class="lbl">مكانك من الخطة</span><span class="mid num" id="vsPlan">—</span><span class="lbl" id="vsPlan2">—</span></div>
+    <div class="kp"><span class="lbl">هتوصل للمليون (حسب الخطة)</span><span class="mid num" id="eta">—</span><span class="lbl" id="eta2">—</span></div>
+  </section>
+
+  <!-- 🔍 الواقع -->
+  <section class="card">
+    <h2>🔍 الأداء الحقيقي (آخر 30 يوم)</h2>
+    <div class="row">
+      <div class="kp"><span class="lbl">صافي الربح/الخسارة</span><span class="mid num" id="r30">—</span></div>
+      <div class="kp"><span class="lbl">متوسط اليوم</span><span class="mid num" id="rDay">—</span><span class="lbl" id="rDay2">—</span></div>
+      <div class="kp"><span class="lbl">نسبة الصفقات الكسبانة</span><span class="mid num" id="rWin">—</span><span class="lbl" id="rWin2">—</span></div>
+      <div class="kp"><span class="lbl">بالأداء ده هتوصل للمليون</span><span class="mid num" id="rEta">—</span><span class="lbl" id="rEta2">—</span></div>
+    </div>
+    <div id="reality"></div>
+  </section>
+
+  <!-- 📈 الشارت -->
+  <section class="card">
+    <div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:8px"><h2>📈 الخطة مقابل الحقيقة</h2><span class="lbl">مقياس لوغاريتمي — كل خط أفقي = ضعف 10</span></div>
+    <div id="chart"></div>
+  </section>
+
+  <!-- 🏁 المحطات -->
+  <section class="card">
+    <h2>🏁 المحطات</h2>
+    <div style="overflow-x:auto"><table><thead><tr><th>المحطة</th><th>يوم التداول</th><th>التاريخ المتوقع</th><th>الحالة</th></tr></thead><tbody id="ms"></tbody></table></div>
+  </section>
+
+  <!-- ⚙️ إعدادات الخطة -->
+  <section class="card">
+    <h2>⚙️ إعدادات الخطة</h2>
+    <div class="row">
+      <label class="inp"><span class="lbl">رأس مال البداية $</span><input id="iS0" type="number" step="1"></label>
+      <label class="inp"><span class="lbl">تاريخ البداية</span><input id="iD0" type="date"></label>
+      <label class="inp"><span class="lbl">ربح يومي مستهدف %</span><input id="iR" type="number" step="0.1"></label>
+      <label class="inp"><span class="lbl">إيداع شهري $</span><input id="iDep" type="number" step="50"></label>
+      <label class="inp"><span class="lbl">الهدف $</span><input id="iT" type="number" step="1000"></label>
+      <label class="inp"><span class="lbl">عاوز توصل في (سنين)</span><input id="iY" type="number" step="0.5"></label>
+    </div>
+    <div class="row"><button class="btn" onclick="save()">💾 حفظ الخطة</button><button class="btn gh" onclick="resetStart()">↺ ابدأ من رصيدي النهارده</button></div>
+    <div class="note">الخطة بتحسب <b>أيام التداول بس</b> (5 أيام في الأسبوع، حوالي 252 يوم في السنة)، والإيداع الشهري بيتضاف كل 21 يوم تداول. الإعدادات بتتحفظ في المتصفح ده.</div>
+    <div class="note" style="color:var(--gold)">⚠️ الأرقام دي حسابات تقديرية مش وعد بربح. التداول فيه مخاطرة، وأي خسارة بتأخر الخطة — ومش نصيحة مالية.</div>
+  </section>
+</div>
+
+<script>
+const token = localStorage.getItem('mm_token');
+if (!token) location.href = '/login.html';
+const H = { 'x-auth-token': token };
+const $ = (id) => document.getElementById(id);
+const J = async (u) => { const r = await fetch(u, { headers: H }); if (!r.ok) throw new Error(r.status); return r.json(); };
+const usd = (v, d = 0) => v == null || !isFinite(v) ? '—' : (v < 0 ? '-' : '') + '$' + Math.abs(v).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
+const sgn = (v, d = 2) => v == null || !isFinite(v) ? '—' : (v >= 0 ? '+' : '-') + '$' + Math.abs(v).toFixed(d);
+const NY = (d) => new Date(d).toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+const fmtD = (d) => d.toLocaleDateString('ar-EG', { year: 'numeric', month: 'long', day: 'numeric' });
+const DEF = { S0: null, D0: null, r: 1, dep: 0, T: 1000000, Y: 3 };
+let P = Object.assign({}, DEF); try { Object.assign(P, JSON.parse(localStorage.getItem('mm_million') || '{}')); } catch (_) {}
+let CUR = null, EX = [];
+
+// أيام التداول (من غير السبت والأحد)
+function addTD(d0, n) { const d = new Date(d0); let k = 0; while (k < n) { d.setDate(d.getDate() + 1); const w = d.getDay(); if (w !== 0 && w !== 6) k++; } return d; }
+function tdBetween(a, b) { const d = new Date(a); d.setHours(12); const e = new Date(b); e.setHours(12); let k = 0; while (d < e) { d.setDate(d.getDate() + 1); const w = d.getDay(); if (w !== 0 && w !== 6) k++; } return k; }
+// قيمة الخطة بعد n يوم تداول
+function planAt(n) { let v = P.S0; for (let i = 1; i <= n; i++) { v *= 1 + P.r / 100; if (P.dep && i % 21 === 0) v += +P.dep; } return v; }
+function daysTo(target, from = P.S0, r = P.r / 100, dep = +P.dep || 0, max = 20000) { let v = from; if (v >= target) return 0; for (let i = 1; i <= max; i++) { v *= 1 + r; if (dep && i % 21 === 0) v += dep; if (v >= target) return i; } return null; }
+
+function fill() { $('iS0').value = P.S0 ?? ''; $('iD0').value = P.D0 ?? ''; $('iR').value = P.r; $('iDep').value = P.dep; $('iT').value = P.T; $('iY').value = P.Y; }
+function save() {
+  P = { S0: +$('iS0').value || CUR || 0, D0: $('iD0').value || new Date().toISOString().slice(0, 10), r: +$('iR').value || 0, dep: +$('iDep').value || 0, T: +$('iT').value || 1000000, Y: +$('iY').value || 3 };
+  try { localStorage.setItem('mm_million', JSON.stringify(P)); } catch (_) {}
+  draw();
+}
+function resetStart() { if (CUR) { $('iS0').value = CUR.toFixed(2); $('iD0').value = new Date().toISOString().slice(0, 10); save(); } }
+
+async function load() {
+  const [S, ex] = await Promise.all([J('/api/bot/settings').catch(() => ({})), J('/api/bot/executed').catch(() => [])]);
+  CUR = S && S.account && Number(S.account.netAssets) > 0 ? Number(S.account.netAssets) : null;
+  EX = Array.isArray(ex) ? ex : [];
+  if (P.S0 == null && CUR) { P.S0 = +CUR.toFixed(2); P.D0 = new Date().toISOString().slice(0, 10); try { localStorage.setItem('mm_million', JSON.stringify(P)); } catch (_) {} }
+  fill(); draw();
+  $('upd').textContent = 'آخر تحديث ' + new Date().toLocaleTimeString('en-GB');
+}
+
+function draw() {
+  const cur = CUR ?? P.S0 ?? 0, T = P.T;
+  if (!(P.S0 > 0)) { $('cur').textContent = '—'; return; }
+  // 🎯 التقدم (لوغاريتمي من رأس مال البداية للهدف — عشان التقدم يبان من أول يوم)
+  $('cur').textContent = usd(cur, 2); $('tgtV').textContent = usd(T);
+  const lp = cur > 0 ? Math.max(0, Math.min(100, Math.log(cur / P.S0) / Math.log(T / P.S0) * 100)) : 0;
+  $('pbar').style.width = (cur >= P.S0 ? lp : 0) + '%';
+  $('pct').textContent = (cur / T * 100).toFixed(3) + '% من المليون';
+  $('left').textContent = usd(Math.max(0, T - cur));
+
+  // 📅 النهارده
+  const goal = cur * P.r / 100;
+  $('todayGoal').textContent = sgn(goal); $('todayGoal2').textContent = P.r + '% من ' + usd(cur);
+  const td = NY(Date.now());
+  const pnlT = EX.filter((x) => x.pnl != null && x.closedAt && NY(x.closedAt) === td).reduce((a, x) => a + x.pnl, 0);
+  $('todayPnl').innerHTML = '<span class="' + (pnlT >= 0 ? 'g' : 'r') + '">' + sgn(pnlT) + '</span>';
+  $('todayPnl2').innerHTML = goal > 0 ? (pnlT >= goal ? '<span class="g">✅ حققت هدف النهارده</span>' : 'فاضل ' + usd(goal - pnlT, 2) + ' للهدف') : '—';
+  const n0 = tdBetween(P.D0, new Date()), pv = planAt(n0), diff = cur - pv;
+  $('vsPlan').innerHTML = '<span class="' + (diff >= 0 ? 'g' : 'r') + '">' + (diff >= 0 ? '+' : '-') + usd(Math.abs(diff)) + '</span>';
+  $('vsPlan2').textContent = (diff >= 0 ? 'متقدم على' : 'متأخر عن') + ' الخطة — المفروض تكون ' + usd(pv) + ' (يوم ' + n0 + ')';
+  const nT = daysTo(T);
+  $('eta').textContent = nT == null ? 'مش هتوصل' : fmtD(addTD(P.D0, nT));
+  $('eta2').textContent = nT == null ? 'زوّد الربح اليومي أو الإيداع' : nT + ' يوم تداول (~' + (nT / 252).toFixed(1) + ' سنة)';
+
+  // 🔍 الواقع: آخر 30 يوم من صفقات البوت المقفولة
+  const since = Date.now() - 30 * 864e5;
+  const cl = EX.filter((x) => x.pnl != null && x.closedAt && new Date(x.closedAt).getTime() >= since);
+  const tot = cl.reduce((a, x) => a + x.pnl, 0), wins = cl.filter((x) => x.pnl > 0).length;
+  const days = Math.max(1, new Set(cl.map((x) => NY(x.closedAt))).size);
+  const perDay = tot / days, rd = cur > 0 ? perDay / cur : 0;
+  $('r30').innerHTML = '<span class="' + (tot >= 0 ? 'g' : 'r') + '">' + sgn(tot) + '</span>';
+  $('rDay').innerHTML = '<span class="' + (perDay >= 0 ? 'g' : 'r') + '">' + sgn(perDay) + '</span>';
+  $('rDay2').textContent = (rd * 100).toFixed(2) + '% يوميًا (على ' + days + ' يوم تداول)';
+  $('rWin').textContent = cl.length ? Math.round(wins / cl.length * 100) + '%' : '—';
+  $('rWin2').textContent = wins + ' كسبانة من ' + cl.length + ' صفقة';
+  const nR = rd > 0 ? daysTo(T, cur, rd, +P.dep || 0) : (P.dep > 0 ? daysTo(T, cur, 0, +P.dep) : null);
+  $('rEta').textContent = nR == null ? '❌ مش هتوصل' : fmtD(addTD(new Date(), nR));
+  $('rEta2').textContent = nR == null ? 'الأداء الحالي بيخسر' : '~' + (nR / 252).toFixed(1) + ' سنة';
+  // المطلوب يوميًا عشان توصل في عدد السنين اللي اخترته
+  const N = Math.max(1, Math.round(P.Y * 252)), need = (Math.pow(T / Math.max(cur, 1), 1 / N) - 1) * 100;
+  $('reality').innerHTML = rd * 100 >= need
+    ? '<div class="okb">✅ أداءك الحقيقي (' + (rd * 100).toFixed(2) + '% يوميًا) كفاية توصل للمليون في ' + P.Y + ' سنين — المطلوب ' + need.toFixed(2) + '% يوميًا. حافظ على نفس الانضباط.</div>'
+    : '<div class="warn">⚠️ <b>عشان توصل للمليون في ' + P.Y + ' سنين محتاج ' + need.toFixed(2) + '% ربح كل يوم تداول</b> (من غير إيداع)، وأداءك الحقيقي آخر 30 يوم ' + (rd * 100).toFixed(2) + '%.' +
+      (tot < 0 ? '<br>الأولوية دلوقتي مش الهدف — الأولوية <b>توقف الخسارة</b>: راجع جدول "آخر صفقات اتنفذت" في التقارير وشوف الخسارة جاية من أنهي مؤشر وأنهي سبب بيع.' : '<br>ممكن تقرّب الفرق بإيداع شهري ثابت أو بتحسين نسبة الكسب.') + '</div>';
+
+  // 🏁 المحطات
+  const M = [1000, 2500, 5000, 10000, 25000, 50000, 100000, 250000, 500000, T].filter((m, i, a) => m > P.S0 * 0.5 && a.indexOf(m) === i && m <= T);
+  let nextMarked = false;
+  $('ms').innerHTML = M.map((m) => {
+    const n = daysTo(m), done = cur >= m;
+    const cls = done ? 'done' : (!nextMarked ? (nextMarked = true, 'next') : '');
+    return '<tr class="' + cls + '"><td class="num"><b>' + usd(m) + '</b></td><td class="num">' + (n == null ? '—' : n) + '</td><td>' + (n == null ? '—' : fmtD(addTD(P.D0, n))) + '</td><td>' + (done ? '✅ اتحققت' : cls === 'next' ? '🎯 المحطة الجاية' : '—') + '</td></tr>';
+  }).join('');
+
+  chart(nT);
+}
+
+// 📈 شارت SVG: خط الخطة + نقط الحساب الحقيقي (بنرجّع قيمة الحساب لورا من الربح المحقق كل يوم)
+function chart(nT) {
+  const W = Math.max(320, $('chart').clientWidth || 900), Hh = 300, pl = 70, pr = 16, pt = 14, pb = 28;
+  const end = Math.max(nT || 252 * P.Y, 30), pts = [];
+  for (let i = 0; i <= end; i += Math.max(1, Math.round(end / 200))) pts.push([i, planAt(i)]);
+  pts.push([end, planAt(end)]);
+  const byDay = {}; EX.filter((x) => x.pnl != null && x.closedAt).forEach((x) => { const k = NY(x.closedAt); byDay[k] = (byDay[k] || 0) + x.pnl; });
+  const ks = Object.keys(byDay).sort(); let v = CUR ?? P.S0; const act = [];
+  const n0 = tdBetween(P.D0, new Date());
+  act.push([n0, v]);
+  for (let i = ks.length - 1; i >= 0; i--) { const n = tdBetween(P.D0, new Date(ks[i] + 'T12:00:00')); if (n < 0) break; v -= byDay[ks[i]]; act.push([Math.max(0, n - 1), v]); }
+  const vals = pts.map((p) => p[1]).concat(act.map((a) => a[1])).filter((x) => x > 0);
+  const lo = Math.pow(10, Math.floor(Math.log10(Math.min(...vals)))), hi = Math.pow(10, Math.ceil(Math.log10(Math.max(...vals, P.T))));
+  const X = (n) => pl + (W - pl - pr) * n / end, Y = (val) => pt + (Hh - pt - pb) * (1 - (Math.log10(Math.max(val, lo)) - Math.log10(lo)) / (Math.log10(hi) - Math.log10(lo)));
+  let g = '';
+  for (let e = Math.log10(lo); e <= Math.log10(hi); e++) { const y = Y(Math.pow(10, e)); g += '<line x1="' + pl + '" x2="' + (W - pr) + '" y1="' + y + '" y2="' + y + '" stroke="#2b3139"/><text x="' + (pl - 6) + '" y="' + (y + 4) + '" text-anchor="end">' + usd(Math.pow(10, e)) + '</text>'; }
+  const yT = Y(P.T); g += '<line x1="' + pl + '" x2="' + (W - pr) + '" y1="' + yT + '" y2="' + yT + '" stroke="#f0b90b" stroke-dasharray="5 4"/>';
+  const path = pts.map((p, i) => (i ? 'L' : 'M') + X(p[0]).toFixed(1) + ' ' + Y(p[1]).toFixed(1)).join(' ');
+  const a = act.sort((p, q) => p[0] - q[0]); const apath = a.map((p, i) => (i ? 'L' : 'M') + X(p[0]).toFixed(1) + ' ' + Y(p[1]).toFixed(1)).join(' ');
+  const xt = [0, Math.round(end / 2), end].map((n) => '<text x="' + X(n) + '" y="' + (Hh - 8) + '" text-anchor="middle">يوم ' + n + '</text>').join('');
+  $('chart').innerHTML = '<svg width="' + W + '" height="' + Hh + '" style="direction:ltr">' + g + xt +
+    '<path d="' + path + '" fill="none" stroke="#f0b90b" stroke-width="2"/>' +
+    '<path d="' + apath + '" fill="none" stroke="#0ecb81" stroke-width="2.5"/>' +
+    '<circle cx="' + X(n0) + '" cy="' + Y(CUR ?? P.S0) + '" r="5" fill="#0ecb81"/></svg>' +
+    '<div class="lbl" style="display:flex;gap:16px;margin-top:6px"><span><b style="color:#f0b90b">━</b> الخطة</span><span><b style="color:#0ecb81">━</b> حسابك الحقيقي</span><span><b style="color:#f0b90b">┄</b> المليون</span></div>';
+}
+window.addEventListener('resize', () => { if (P.S0) chart(daysTo(P.T)); });
+load().catch(() => {});
+setInterval(() => { if (!document.hidden) load().catch(() => {}); }, 60000);
+</script>
+</body>
+</html>
