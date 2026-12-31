@@ -66,7 +66,7 @@ svg text{font-family:'IBM Plex Mono',monospace;font-size:11px;fill:#848e9c}
   <section class="card">
     <div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:8px"><h2>📒 المتابعة اليومية</h2><span class="lbl" id="dayInfo">—</span></div>
     <div style="overflow-x:auto;max-height:520px;overflow-y:auto"><table><thead><tr><th>اليوم</th><th>التاريخ</th><th>هدف اليوم</th><th>المطلوب (هدف + تعويض)</th><th>اللي اتحقق</th><th>رصيدك</th><th>المفروض</th><th>متقدم / متأخر</th></tr></thead><tbody id="days"></tbody></table></div>
-    <div class="note">الحساب بيبدأ من <b>تاريخ البداية</b> بس — أي صفقة قبله مش محسوبة. "رصيدك" = رأس مال البداية + الربح المحقق من الصفقات المقفولة. لو خسرت يوم، الفرق بيترحّل لليوم اللي بعده لحد ما تعوّضه.</div>
+    <div class="note">الحساب بيبدأ من <b>تاريخ البداية</b> بس. "رصيدك" = <b>قيمة حسابك الحقيقية في سهم</b> (النهارده لايف، والأيام اللي فاتت آخر قيمة اتشافت في اليوم ده — افتح الصفحة كل يوم قبل القفل عشان تتسجل). "اللي اتحقق" = الفرق عن رصيد اليوم اللي قبله. لو خسرت يوم، الفرق بيترحّل لليوم اللي بعده لحد ما تعوّضه.</div>
   </section>
 
   <!-- 📈 الشارت -->
@@ -153,9 +153,13 @@ function draw() {
 
   // 📒 الأيام من تاريخ البداية لحد النهارده — الربح المحقق بس، من غير أي صفقة قبل البداية
   const pnl = {}; EX.forEach((x) => { if (x.pnl == null || !x.closedAt) return; const d = NY(x.closedAt); if (d >= P.D0) pnl[d] = (pnl[d] || 0) + Number(x.pnl); });
+  // 💼 قيمة الحساب الحقيقية من سهم: النهارده = القيمة دلوقتي، والأيام اللي فاتت = آخر قيمة اتسجلت في اليوم ده
+  let SN = {}; try { SN = JSON.parse(localStorage.getItem('mm_million_snap') || '{}'); } catch (_) {}
+  if (CUR > 0 && isTD(today) && today >= P.D0) { SN[today] = +CUR.toFixed(2); try { localStorage.setItem('mm_million_snap', JSON.stringify(SN)); } catch (_) {} }
   ROWS = []; let bal = P.S0, k = 0;
   for (let s = dayDate(1); s <= today; s = dayDate(k + 1)) {
-    k++; const want = planAt(k), goal = planAt(k) - planAt(k - 1), need = want - bal, got = pnl[s] || 0;
+    k++; const want = planAt(k), goal = planAt(k) - planAt(k - 1), need = want - bal;
+    const got = SN[s] > 0 ? SN[s] - bal : (pnl[s] || 0);
     bal += got; ROWS.push({ k, s, goal, need, got, bal, want, gap: bal - want });
     if (k > 5000) break;
   }
@@ -174,7 +178,7 @@ function draw() {
     $('need').innerHTML = need <= 0 ? '<span class="g">✅ متقدم</span>' : sgn(need);
     $('need2').innerHTML = 'هدف اليوم ' + usd(goal, 2) + (need - goal > 0.005 ? ' + تعويض <b class="r">' + usd(need - goal, 2) + '</b>' : '');
   }
-  const gotT = pnl[today] || 0;
+  const gotT = isToday ? last.got : 0;
   $('todayPnl').innerHTML = '<span class="' + cls(gotT) + '">' + sgn(gotT) + '</span>';
   $('todayPnl2').textContent = isToday ? (gotT >= last.need ? '🎯 حققت المطلوب' : 'من ' + usd(last.need, 2) + ' مطلوبين') : 'السوق مقفول النهارده';
   const gap = last ? last.gap : 0;
