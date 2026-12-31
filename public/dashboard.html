@@ -46,6 +46,13 @@ svg{display:block}
 
 <div class="lbl" style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px"><span id="upd">بيحمّل…</span><span>آخر إشارة: <span class="num" id="lastSig">—</span></span></div>
 
+<!-- 1) المفتوح الآن — أهم حاجة -->
+<section class="card">
+  <div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:8px"><h2>المفتوح الآن</h2><a href="#" onclick="go('trade');return false">الشارت والتحكم ←</a></div>
+  <div id="opl" style="display:flex;flex-direction:column"></div>
+</section>
+
+<!-- 2) الأرقام الأساسية -->
 <section class="row">
   <div class="card" style="flex:2 1 300px">
     <span class="lbl">القوة الشرائية</span>
@@ -57,6 +64,18 @@ svg{display:block}
   <div class="card" style="flex:1 1 160px"><span class="lbl">مفتوحة الآن</span><span class="mid num" id="op">—</span><span class="sub" id="res">—</span></div>
 </section>
 
+<!-- 3) صفقات النهارده -->
+<section class="card">
+  <div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:8px"><h2>صفقات النهارده</h2><a href="#" onclick="go('an');return false">كل الصفقات ←</a></div>
+  <div style="overflow-x:auto">
+    <table class="tbl">
+      <thead><tr><th>الوقت</th><th>السهم</th><th>الاستراتيجية</th><th>دخول</th><th>خروج</th><th>الحركة</th><th>الربح $</th><th>سبب الخروج</th></tr></thead>
+      <tbody id="tb"></tbody>
+    </table>
+  </div>
+</section>
+
+<!-- 4) قمع الإشارات + آخر إشارة وسجل البوت -->
 <section class="row">
   <div class="card" style="flex:3 1 420px">
     <div style="display:flex;justify-content:space-between;align-items:baseline"><h2>قمع الإشارات النهارده</h2><span class="lbl">من TradingView للتنفيذ</span></div>
@@ -73,21 +92,6 @@ svg{display:block}
     <div id="ls" class="empty">—</div>
     <div style="display:flex;justify-content:space-between;align-items:baseline;border-top:1px solid var(--line);padding-top:12px;margin-top:4px"><h2 style="font-size:15px">📜 سجل البوت</h2><a href="#" onclick="go('logs');return false">كل السجلات ←</a></div>
     <div id="blog" style="max-height:230px;overflow-y:auto;display:flex;flex-direction:column;font-size:12px;line-height:1.6"><div class="empty">—</div></div>
-  </div>
-</section>
-
-<section class="card">
-  <div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:8px"><h2>المفتوح الآن</h2><a href="#" onclick="go('trade');return false">الشارت والتحكم ←</a></div>
-  <div id="opl" style="display:flex;flex-direction:column"></div>
-</section>
-
-<section class="card">
-  <div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:8px"><h2>صفقات النهارده</h2><a href="#" onclick="go('an');return false">كل الصفقات ←</a></div>
-  <div style="overflow-x:auto">
-    <table class="tbl">
-      <thead><tr><th>الوقت</th><th>السهم</th><th>الاستراتيجية</th><th>دخول</th><th>خروج</th><th>الحركة</th><th>الربح $</th><th>سبب الخروج</th></tr></thead>
-      <tbody id="tb"></tbody>
-    </table>
   </div>
 </section>
 
