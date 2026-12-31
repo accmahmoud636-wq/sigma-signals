@@ -533,6 +533,23 @@ async function checkSelling(col) {
   }
 }
 
+// أمر الشراء اتلغى / اترفض / اختفى من أوامر اليوم في سهم؟ (من آخر قراءة للأوامر، لازم تكون حديثة)
+async function buyOrderGone(p, age) {
+  const at = await pfAt(p.market);
+  if (Date.now() - at > 90000 || at < new Date(p.openedAt).getTime() + 60000) return false;
+  const pfo = await mongoose.connection.collection('sahmportfolio').findOne({ key: 'sahm' }, { projection: { [`${p.market}.queryTodayOrder`]: 1 } });
+  const orders = pfo && pfo[p.market] && pfo[p.market].queryTodayOrder;
+  if (!Array.isArray(orders) || !orders.length) return false;
+  const o = orders.find((x) => String(x.id) === String(p.buyOrderId));
+  if (!o) {
+    // أوامر اليوم بتتمسح مع يوم جديد — يبقى نحكم بس لو الأمر من النهارده وعدّى عليه 10 دقايق
+    if (age < 10 || new Date(p.openedAt).toDateString() !== new Date().toDateString()) return false;
+    p._goneWhy = 'مش موجود في أوامر سهم'; return true;
+  }
+  if (Number(o.businessAmount) > 0) return false;          // فيه جزء اتنفذ — فحص المحفظة هو اللي يحكم
+  if (!orderDone(o.statusDesc + ' ' + (o.status || ''))) return false;
+  p._goneWhy = 'اتلغى أو اترفض في سهم (' + (o.statusDesc || o.status || '—') + ')'; return true;
+}
 async function checkPending(col) {
   await checkSelling(col).catch((e) => log('checkSelling: ' + e.message, 'warn'));
   const pend = await col.find({ status: { $in: ['pending', 'unfilled', 'rejected'] } }).sort({ openedAt: -1 }).toArray();
@@ -573,6 +590,12 @@ async function checkPending(col) {
       await col.updateOne({ _id: p._id }, { $set: { status: 'open', qty: q, entry, tp, tp1, tp1Done: false, tps, tpsDone: 0, qty0: q, sl, filledAt: new Date() } });
       if (apiOn() && !C.dry && !C.trailOn && C.restOn !== false) placeRest({ ...p, qty: q, entry, tp, tp1, tps }, col).catch((e) => log('📌 أمر الهدف: ' + e.message, 'warn'));
       tgButtons(`✅ <b>اتنفذ فعلاً: ${p.symbol}</b> — ${q} سهم @ ${entry}\n${tps ? tpsTxt(tps, entry) + ' — بيع ' + Math.round(100 / tps.length) + '% عند كل هدف' : tp1 ? '🎯1 ' + tp1 + ' (+' + pc(tp1) + '%) بيع النص → 🎯2 ' + tp + ' (+' + pc(tp) + '%)' : '🎯 ' + tp + ' (+' + pc(tp) + '%)'} | 🛑 ${sl} (${pc(sl)}%)${sig ? ' — من المؤشر' : ''}`, posButtons(p._id));
+    } else if (p.buyOrderId && await buyOrderGone(p, age)) {
+      // أمر الشراء مش موجود في سهم أو اتلغى/اترفض من غير ما يتنفذ — ما نفضلش "مستنيينه"
+      const why = p._goneWhy;
+      await col.updateOne({ _id: p._id }, { $set: { status: 'expired', closedAt: new Date(), reason: why } });
+      tg(`🗑️ <b>${p.symbol}: أمر الشراء ${why}</b> — ما اتنفذش، والبوت بطّل يستناه (الكاش مش محجوز)`);
+      log(`🗑️ ${p.symbol}: أمر الشراء ${p.buyOrderId} ${why} — اتشال من الانتظار`);
     } else if (p.status === 'pending' && age > 15) {
       // مش تحذير: أمر الليمت لسه قاعد في سهم مستني السعر — البوت متابعه لحد 6 ساعات
       await col.updateOne({ _id: p._id }, { $set: { status: 'unfilled' } });
@@ -2192,12 +2215,18 @@ async function apiCall(fn) {          // لو الاتصال وقع: نفتحه 
 let apiPfWarned = false;
 // ⏱️ أمر شراء ما اتنفذش في خلال 5 دقايق → يتلغى، عشان الكاش ما يفضلش محجوز وسهم تقدر تشتري إشارات جديدة
 const staleCancelled = new Set();
+// حالة أمر في سهم "خلصت"؟ (اتنفذ كله / اتلغى / اترفض / انتهى) — "غير منفذ" و"Not filled" و"Partially filled" = لسه شغال
+function orderDone(desc) {
+  const d = String(desc || '');
+  if (/غير|جزئ|un-?fill|not\s*fill|partial|pending|queue|new|open|working|قيد|معلق/i.test(d)) return false;
+  return /cancel|reject|fill|expire|fail|مبطل|ملغ|مرفوض|منفذ|منته/i.test(d);
+}
 async function cancelStaleBuys(raw, m, pf) {
   const lim = (Number(C.cancelMin) || 5) * 60000;
   for (const o of raw) {
     if (String(o.orderSide) !== '1' || !(Number(o.outstandingQty) > 0) || /^(0|false|n|no)$/i.test(String(o.cancelable)) || staleCancelled.has(o.orderId)) continue;
     // الأوامر اللي خلصت (مبطل / مرفوض / منفذ / منتهي) سهم بتسيب فيها "الكمية المتبقية" — ما تتلغيش
-    if (/cancel|reject|fill|expire|fail|مبطل|ملغ|مرفوض|منفذ|منته/i.test(String(o.statusDesc || ''))) { staleCancelled.add(o.orderId); continue; }
+    if (orderDone(o.statusDesc)) { staleCancelled.add(o.orderId); continue; }
     const t = /^\d{12,}$/.test(o.entrustTime) ? Number(o.entrustTime) : Date.parse(String(o.entrustTime).replace(' ', 'T') + (/[zZ+]/.test(o.entrustTime) ? '' : '+03:00'));
     if (!isFinite(t) || Date.now() - t < lim) continue;
     staleCancelled.add(o.orderId);
@@ -2575,7 +2604,7 @@ async function handle(sig, Signals) {
     if (r.status === 'sent') for (const ms of [5000, 15000, 30000]) setTimeout(() => { if (!working) refreshPortfolio().catch(() => {}); }, ms);
     // حتى لو سهم ردّت برفض بنسجّل المركز "rejected" — لو اتضح إنه اتنفذ، فحص التنفيذ هيفتحه ويراقبه عادي
     if (r.status === 'sent' || r.status === 'rejected') await mongoose.connection.collection('botpositions').insertOne({
-      symbol: r.symbol, qty: r.qty, entry: r.limit, tp: r.tp, tp1: r.tp1 || null, tps: r.tps || null, sl: r.sl, tpSrc: r.tpSrc, signalId: sig._id, strategy: sig.strategy || null,
+      symbol: r.symbol, qty: r.qty, entry: r.limit, tp: r.tp, tp1: r.tp1 || null, tps: r.tps || null, sl: r.sl, tpSrc: r.tpSrc, signalId: sig._id, strategy: sig.strategy || null, buyOrderId: r.orderId != null ? String(r.orderId) : null,
       market: C.market === 'SA' ? 'SA' : 'US', status: r.status === 'sent' ? 'pending' : 'rejected', openedAt: new Date(), orderPrice: r.limit });
     await Signals.updateOne({ _id: sig._id }, { $set: { tradeResult: { broker: 'sahm', ...r, at: new Date() } } });
     if (r.status === 'rejected') return tg(`⛔ <b>سهم رفضت أمر الشراء: ${r.symbol}</b>\n${r.reason}\nكمية ${r.qty} | محدد $${r.limit}`, 'warn');
