@@ -481,6 +481,7 @@ async function checkSelling(col) {
   const since = new Date(Date.now() - 24 * 3600 * 1000);
   const wrong = await col.find({ status: 'closed', exitPrice: { $ne: null }, dry: { $ne: true }, closedAt: { $gte: since }, recheckedSell: { $ne: true } }).toArray();
   for (const p of wrong) {
+    if (String(p.reason || '').startsWith('✋')) continue;   // انت قفلتها بنفسك (✋ بعتها بنفسي) — ما نرجّعهاش
     const holds = await holdsOf(p.market); if (!holds) continue;
     if ((await pfAt(p.market)) < new Date(p.closedAt).getTime() + 30000) continue; // بيانات المحفظة لازم تكون أحدث من البيع
     await col.updateOne({ _id: p._id }, { $set: { recheckedSell: true } });
@@ -604,7 +605,7 @@ async function checkPending(col) {
       // الهدف الأول يتعاد حسابه من سعر التنفيذ الحقيقي (إلا لو انت ضابطه بإيدك من الشارت)
       const tps = sig && p.tpSrc === 'signal' ? okTps(p.tps, entry) : null;
       const tp1 = tps ? null : p.tp1Manual ? (p.tp1 > entry && p.tp1 < tp && q >= 2 ? p.tp1 : null) : tp1Price(entry, tp, q);
-      await col.updateOne({ _id: p._id }, { $set: { status: 'open', qty: q, entry, tp, tp1, tp1Done: false, tps, tpsDone: 0, qty0: q, sl, filledAt: new Date() } });
+      await col.updateOne({ _id: p._id }, { $set: { status: 'open', qty: q, entry, tp, tp1, tp1Done: false, tps, tpsDone: 0, qty0: q, sl, filledAt: new Date(), buyQtyReq: Number(p.qty) || q } });
       if (apiOn() && !C.dry && !C.trailOn && C.restOn !== false) placeRest({ ...p, qty: q, entry, tp, tp1, tps }, col).catch((e) => log('📌 أمر الهدف: ' + e.message, 'warn'));
       tgButtons(`✅ <b>اتنفذ فعلاً: ${p.symbol}</b> — ${q} سهم @ ${entry}\n${tps ? tpsTxt(tps, entry) + ' — بيع ' + Math.round(100 / tps.length) + '% عند كل هدف' : tp1 ? '🎯1 ' + tp1 + ' (+' + pc(tp1) + '%) بيع النص → 🎯2 ' + tp + ' (+' + pc(tp) + '%)' : '🎯 ' + tp + ' (+' + pc(tp) + '%)'} | 🛑 ${sl} (${pc(sl)}%)${sig ? ' — من المؤشر' : ''}`, posButtons(p._id));
     } else if (p.buyOrderId && await buyOrderGone(p, age)) {
@@ -645,9 +646,31 @@ async function checkPending(col) {
     tg(`🧹 ${o.symbol}: شلت صفقة مكررة من المتابعة (من غير بيع) — الأسهم اللي في المحفظة متابعة في صفقة واحدة بس`);
   }
   await mergeSameSymbol(col).catch((e) => log('mergeSameSymbol: ' + e.message, 'warn'));
+  await growPartial(col).catch((e) => log('growPartial: ' + e.message, 'warn'));
   await adoptUntracked(col).catch((e) => log('adoptUntracked: ' + e.message, 'warn'));
 }
 
+// ➕ أمر شراء اتنفذ جزء منه والباقي اتنفذ بعدين: نزوّد نفس الصفقة (بدل ما تطلع صفقة تانية "مش متابعها")
+async function growPartial(col) {
+  const list = await col.find({ status: 'open', buyOrderId: { $ne: null }, buyQtyReq: { $gt: 0 } }).toArray();
+  for (const p of list) {
+    if (!(Number(p.qty0) < Number(p.buyQtyReq))) continue;
+    if (Number(p.qty) !== Number(p.qty0) || p.tp1Done || (p.tpsDone || 0) > 0) continue;   // اتباع منها جزء — ما نلمسهاش
+    const fill = await buyOrderFill(p);
+    if (!(fill > Number(p.qty0))) continue;
+    const add = Math.min(fill, Number(p.buyQtyReq)) - Number(p.qty0);
+    if (add <= 0) continue;
+    const ex = await execBuyPrice(p.market, p.symbol, p.openedAt).catch(() => null);
+    const entry = ex || p.entry, q = Number(p.qty0) + add;
+    const tp1 = p.tps ? null : p.tp1Manual ? p.tp1 : tp1Price(entry, p.tp, q);
+    const hadRest = p.restOn;
+    if (hadRest) await cancelRest(p, col);
+    await col.updateOne({ _id: p._id }, { $set: { qty: q, qty0: q, entry, tp1 } });
+    log(`➕ ${p.symbol}: باقي أمر الشراء اتنفذ — الصفقة بقت ${q} سهم @ ${entry}`);
+    tg(`➕ <b>${p.symbol}</b>: باقي أمر الشراء اتنفذ (+${add}) — الصفقة بقت ${q} سهم @ ${entry}`);
+    if (hadRest && apiOn() && !C.dry && !C.trailOn && C.restOn !== false) placeRest({ ...p, qty: q, entry, tp1 }, col).catch((e) => log('📌 أمر الهدف: ' + e.message, 'warn'));
+  }
+}
 // 🔄 مطابقة دايمة مع المحفظة الحقيقية: أي سهم موجود في محفظتك والبوت مش متابعه (اتقفل غلط / اتشرى من غير ما يتسجل)
 // بيرجع يتابعه بنفس هدف ووقف آخر صفقة عليه (أو نسب الإعدادات) — من غير ما يشتري أو يبيع حاجة
 const adoptSeen = new Map();
@@ -667,8 +690,18 @@ async function adoptUntracked(col) {
     if (docs.some((d) => ['closing', 'selling', 'pending', 'unfilled', 'rejected', 'error'].includes(d.status))) { adoptSeen.delete(sym); continue; }
     // بس الأسهم اللي البوت اتعامل معاها آخر 24 ساعة — الأسهم اللي انت شاريها بإيدك ما بيلمسهاش
     if (!docs.some((d) => Date.now() - new Date(d.openedAt || 0).getTime() < 24 * 3600 * 1000)) continue;
+    // آخر صفقة عليه انت قفلتها بإيدك (✋ بعتها بنفسي) — الأسهم اللي فاضلة بتاعتك، ما نتبناهاش
+    if (docs[0] && docs[0].status === 'closed' && String(docs[0].reason || '').startsWith('✋')) { adoptSeen.delete(sym); continue; }
     const tracked = docs.filter((d) => d.status === 'open').reduce((a, d) => a + (Number(d.qty) || 0), 0);
-    const extra = cur - tracked;
+    // 🧷 أسهم كانت معاك قبل أوامر البوت (يدوي) — مش بتاعة البوت
+    const manual = Math.max(0, ...docs.filter((d) => Date.now() - new Date(d.openedAt || 0).getTime() < 24 * 3600 * 1000).map((d) => Number(d.buyHold) || 0));
+    // صفقة لسه أمر شرائها بيتنفذ على دفعات — growPartial هو اللي يحسبها
+    if (docs.some((d) => d.status === 'open' && d.buyOrderId && Number(d.qty0) < Number(d.buyQtyReq))) {
+      let growing = false;
+      for (const d of docs) if (d.status === 'open' && d.buyOrderId && Number(d.qty0) < Number(d.buyQtyReq) && (await buyOrderFill(d)) > Number(d.qty0)) growing = true;
+      if (growing) { adoptSeen.delete(sym); continue; }
+    }
+    const extra = cur - tracked - manual;
     if (extra <= 0) { adoptSeen.delete(sym); continue; }
     // البيانات لازم تكون بعد آخر بيع/قفل على السهم
     const lastTouch = Math.max(0, ...docs.map((d) => Math.max(new Date(d.closedAt || 0).getTime(), new Date(d.sellSentAt || 0).getTime())));
