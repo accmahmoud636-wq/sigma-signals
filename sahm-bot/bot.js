@@ -488,6 +488,9 @@ async function checkSelling(col) {
     const h = holds.find((x) => String(x.stockCode).toUpperCase() === p.symbol);
     const cur = h ? Number(h.currentAmount || 0) : 0;
     if (busy || cur < (Number(p.qty) || 1)) continue;
+    // لو كان فيه أسهم قبل البيع (يدوي)، الصفقة اتباعت لو الكمية نزلت عن اللي كانت ساعة البيع
+    if (p.holdBefore != null && cur < Number(p.holdBefore)) continue;
+    if (p.buyHold > 0 && cur <= Number(p.buyHold)) continue;
     const avail = Number(h.enableAmount != null ? h.enableAmount : cur);
     await col.updateOne({ _id: p._id }, { $set: avail > 0 ? { status: 'open', tries: 0 } : { status: 'selling', sellSentAt: p.closedAt, sellQty: p.qty, holdBefore: cur, sellWarned: false },
                                          $unset: { closedAt: '', pnl: '', pct: '' } });
@@ -507,7 +510,7 @@ async function checkSelling(col) {
     let sold = cur <= left, gone = avail >= Number(p.sellQty) && mins > 2, partEx = 0;
     // ➕ فيه صفقة تانية على نفس السهم (متوسط): الكمية المجمعة ممكن تتغير بسببها — بنحكم من أمر البيع بتاع الصفقة دي نفسه
     const othersN = await col.countDocuments({ _id: { $ne: p._id }, symbol: p.symbol, market: p.market, status: { $in: ['open', 'closing', 'selling', 'pending'] } });
-    if (othersN && p.sellOrderId) {                       // (من غير رقم أمر — زي البيع من المتصفح — بنفضل على الطريقة القديمة)
+    if (p.sellOrderId) {                       // (من غير رقم أمر — زي البيع من المتصفح — بنفضل على الطريقة القديمة)
       const pfo = await mongoose.connection.collection('sahmportfolio').findOne({ key: 'sahm' }, { projection: { [`${p.market}.queryTodayOrder`]: 1 } });
       const orders = pfo && pfo[p.market] && pfo[p.market].queryTodayOrder;
       const so = Array.isArray(orders) ? orders.find((o) => String(o.id) === String(p.sellOrderId)) : null;
@@ -533,6 +536,15 @@ async function checkSelling(col) {
   }
 }
 
+// الكمية اللي اتنفذت فعلاً من أمر الشراء بتاع الصفقة (null = الأمر مش ظاهر في أوامر اليوم)
+async function buyOrderFill(p) {
+  if (!p.buyOrderId) return null;
+  const pfo = await mongoose.connection.collection('sahmportfolio').findOne({ key: 'sahm' }, { projection: { [`${p.market}.queryTodayOrder`]: 1 } });
+  const orders = pfo && pfo[p.market] && pfo[p.market].queryTodayOrder;
+  if (!Array.isArray(orders)) return null;
+  const o = orders.find((x) => String(x.id) === String(p.buyOrderId));
+  return o ? Number(o.businessAmount) || 0 : null;
+}
 // أمر الشراء اتلغى / اترفض / اختفى من أوامر اليوم في سهم؟ (من آخر قراءة للأوامر، لازم تكون حديثة)
 async function buyOrderGone(p, age) {
   const at = await pfAt(p.market);
@@ -571,8 +583,13 @@ async function checkPending(col) {
     if (!holds) continue;
     const h = holds.find((x) => String(x.stockCode).toUpperCase() === p.symbol);
     const k = await free(p.market, p.symbol, holds);
-    const avail = freeBy[k];
+    let avail = freeBy[k];
     const age = (Date.now() - new Date(p.openedAt)) / 60000;
+    // ✅ لو أمر الشراء ظاهر في أوامر اليوم: الكمية المنفذة منه هي الحكم — مش المحفظة
+    const bo = await buyOrderFill(p);
+    if (bo != null) avail = Math.min(avail, bo);
+    // من غير رقم أمر: بنحسب بس الزيادة فوق اللي كان في المحفظة قبل الأمر
+    else if (p.buyHold != null) avail = Math.min(avail, (h ? Number(h.currentAmount || h.enableAmount || 0) : 0) - Number(p.buyHold));
     if (h && avail > 0) {
       const q = Math.min(avail, Number(p.qty) || avail);
       freeBy[k] -= q;
@@ -2603,7 +2620,10 @@ async function handle(sig, Signals) {
     // ⚡ تأكيد التنفيذ بسرعة: نحدّث المحفظة بعد 5 و15 و30 ثانية بدل ما نستنى التحديث الدوري (كل دقيقة+)
     if (r.status === 'sent') for (const ms of [5000, 15000, 30000]) setTimeout(() => { if (!working) refreshPortfolio().catch(() => {}); }, ms);
     // حتى لو سهم ردّت برفض بنسجّل المركز "rejected" — لو اتضح إنه اتنفذ، فحص التنفيذ هيفتحه ويراقبه عادي
-    if (r.status === 'sent' || r.status === 'rejected') await mongoose.connection.collection('botpositions').insertOne({
+    // 🧷 الكمية اللي كانت في المحفظة قبل الأمر (أسهم انت شاريها بإيدك مثلاً) — عشان ما تتحسبش إن أمر البوت اتنفذ
+    let buyHold = 0;
+    try { const hb = await holdsOf(C.market === 'SA' ? 'SA' : 'US'); const hh = hb && hb.find((x) => String(x.stockCode).toUpperCase() === String(r.symbol).toUpperCase()); buyHold = hh ? Number(hh.currentAmount || hh.enableAmount || 0) : 0; } catch (_) {}
+    if (r.status === 'sent' || r.status === 'rejected') await mongoose.connection.collection('botpositions').insertOne({ buyHold,
       symbol: r.symbol, qty: r.qty, entry: r.limit, tp: r.tp, tp1: r.tp1 || null, tps: r.tps || null, sl: r.sl, tpSrc: r.tpSrc, signalId: sig._id, strategy: sig.strategy || null, buyOrderId: r.orderId != null ? String(r.orderId) : null,
       market: C.market === 'SA' ? 'SA' : 'US', status: r.status === 'sent' ? 'pending' : 'rejected', openedAt: new Date(), orderPrice: r.limit });
     await Signals.updateOne({ _id: sig._id }, { $set: { tradeResult: { broker: 'sahm', ...r, at: new Date() } } });
