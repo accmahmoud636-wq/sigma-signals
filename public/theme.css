@@ -1,0 +1,329 @@
+/* =====================================================================
+   MILLIONAIRE — نظام تصميم موحد لكل صفحات المنصة
+   بيتحمّل آخر حاجة في كل صفحة، فبيوحّد الألوان والخطوط والمسافات
+   من غير ما يلمس أي منطق (JavaScript) في الصفحات
+   ===================================================================== */
+@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Tajawal:wght@400;500;700;800&display=swap');
+
+/* ---------- 🎨 الألوان (الثيم الداكن الافتراضي) ---------- */
+html:not([data-theme]), html[data-theme=""], html[data-theme="dark"] {
+  --bg: #0b0e11;          /* خلفية الصفحة */
+  --bg2: #161a1e;         /* الكروت والهيدر */
+  --bg3: #1e2329;         /* الحقول والعناصر الداخلية */
+  --card: #161a1e;
+  --card2: #1e2329;
+  --line: #2b3139;
+  --border: #2b3139;
+  --border2: #3a424c;
+  --gold: #f0b90b;        /* لون التمييز — بيُستخدم قليل */
+  --gold2: #fcd535;
+  --gold3: rgba(240, 185, 11, .10);
+  --green: #0ecb81;
+  --red: #f6465d;
+  --blue: #3d8bfd;
+  --yellow: #f0b90b;
+  --amber: #f0b90b;
+  --purple: #a78bfa;
+  --text: #eaecef;
+  --muted: #5e6673;
+  --muted2: #848e9c;
+  --shadow: 0 8px 24px rgba(0, 0, 0, .35);
+}
+:root {
+  --ar: 'Tajawal', 'Cairo', system-ui, sans-serif;
+  --mono: 'IBM Plex Mono', ui-monospace, monospace;
+  --r: 10px;              /* زوايا موحدة */
+  --hdr: 56px;            /* ارتفاع الهيدر */
+}
+
+/* ---------- 🔤 الأساس ---------- */
+html, body { background: var(--bg) !important; }
+body {
+  color: var(--text);
+  font-family: var(--ar);
+  font-size: 13.5px;
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+/* خلفيات الزينة القديمة (نجوم / جزيئات / تدرجات) بتعمل زحمة */
+#particles, .particles, canvas.bg, .bg-glow, .glow, .stars { display: none !important; }
+a { color: inherit; }
+::selection { background: rgba(240, 185, 11, .28); }
+
+/* شريط التمرير */
+* { scrollbar-width: thin; scrollbar-color: #3a424c transparent; }
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-thumb { background: #2f363e; border-radius: 8px; }
+::-webkit-scrollbar-thumb:hover { background: #3a424c; }
+::-webkit-scrollbar-track { background: transparent; }
+
+/* ---------- 🧭 الهيدر — شريط واحد: اللوجو + التنقل + الخروج ---------- */
+header {
+  height: var(--hdr) !important;
+  min-height: var(--hdr);
+  background: var(--bg2) !important;
+  border-bottom: 1px solid var(--border) !important;
+  box-shadow: none !important;
+  padding: 0 20px !important;
+  gap: 18px !important;
+}
+.logo-icon {
+  width: 30px !important; height: 30px !important;
+  border-radius: 8px !important;
+  background: var(--gold) !important;
+  box-shadow: none !important;
+}
+.logo-text {
+  font-family: var(--mono) !important;
+  font-size: 14px !important;
+  font-weight: 600 !important;
+  letter-spacing: 2.5px !important;
+  color: var(--text) !important;
+}
+.logo-sub, .logo small { color: var(--muted2) !important; }
+
+/* أزرار التنقل القديمة جوه الهيدر — بقت مكررة مع التنقل الموحد */
+header .nav-tabs { display: none !important; }
+
+/* التنقل الموحد (nav.js) — جوه الهيدر */
+.mm-nav {
+  background: var(--bg2) !important;
+  border-bottom: 1px solid var(--border) !important;
+  padding: 0 20px !important;
+  height: 48px; gap: 2px !important;
+}
+.mm-nav.mm-in {
+  position: static !important; height: 100%;
+  background: transparent !important; border: 0 !important;
+  padding: 0 !important; flex: 1; min-width: 0;
+}
+.mm-nav a {
+  position: relative;
+  height: 100%;
+  padding: 0 14px !important;
+  border: 0 !important; border-radius: 0 !important;
+  background: transparent !important;
+  color: var(--muted2) !important;
+  font-size: 13.5px !important; font-weight: 600 !important;
+}
+.mm-nav a:hover { color: var(--text) !important; }
+.mm-nav a.on { color: var(--text) !important; }
+.mm-nav a.on::after {
+  content: ""; position: absolute; left: 14px; right: 14px; bottom: 0;
+  height: 2px; border-radius: 2px; background: var(--gold);
+}
+.mm-nav .mm-out { color: var(--muted2) !important; }
+.mm-nav .mm-out:hover { color: var(--red) !important; }
+
+/* ---------- 📊 شريط الحالة (صفحة التداول) ---------- */
+.sbar {
+  top: var(--hdr) !important;
+  background: var(--bg) !important;
+  border-bottom: 1px solid var(--border) !important;
+  padding: 10px 20px !important;
+  gap: 12px !important;
+}
+.kpi {
+  background: var(--bg2) !important;
+  border: 1px solid var(--border) !important;
+  border-radius: 8px !important;
+  padding: 5px 12px !important;
+  min-width: 96px !important;
+}
+.kpi span { color: var(--muted2) !important; font-size: 10.5px !important; }
+.kpi b { font-size: 13.5px !important; color: var(--text); font-weight: 600; }
+.live-sw, .ibtn {
+  background: var(--bg2) !important;
+  border: 1px solid var(--border) !important;
+  border-radius: 8px !important;
+}
+.sbar .conn, .sbar .state-pill { border-radius: 8px !important; }
+
+/* ---------- 📐 التخطيط ---------- */
+.wrap, .container, main { max-width: 1360px; }
+.wrap { margin: 18px auto !important; padding: 0 20px !important; }
+
+/* ---------- 🗂️ الكروت ---------- */
+.card, .tbl-card, .panel, .box, .stat-card, .sig-card, .signal-card, .scard, .kcard {
+  background: var(--bg2) !important;
+  border: 1px solid var(--border) !important;
+  border-radius: var(--r) !important;
+  box-shadow: none !important;
+}
+.card, .tbl-card { padding: 18px !important; margin-bottom: 14px !important; }
+.card h2, .tbl-card h2, .panel h2 {
+  font-size: 15px !important; font-weight: 700 !important;
+  color: var(--text) !important; letter-spacing: 0;
+}
+.card h3, .h3 {
+  font-size: 12.5px !important; font-weight: 700 !important;
+  color: var(--text) !important;
+  margin: 16px 0 8px !important;
+}
+.sub {
+  color: var(--muted2) !important;
+  font-size: 11.5px !important; font-weight: 700 !important;
+  letter-spacing: .3px;
+  border-bottom: 1px solid var(--border) !important;
+  padding-bottom: 7px !important;
+}
+.hint, .muted, small.hint {
+  color: var(--muted2) !important;
+  font-size: 11.5px !important;
+  line-height: 1.6 !important;
+  opacity: .9;
+}
+.row-h { margin-bottom: 12px !important; gap: 10px !important; }
+
+/* صناديق الأرقام */
+.stat, .pf-box, .mini, .kbox {
+  background: var(--bg3) !important;
+  border: 1px solid var(--border) !important;
+  border-radius: 8px !important;
+}
+.stat b, .pf-box .v { color: var(--text); font-weight: 600 !important; }
+.stat span, .pf-box .k { color: var(--muted2) !important; }
+
+/* ---------- 📋 الجداول ---------- */
+table { border-collapse: separate !important; border-spacing: 0; font-size: 12.5px; }
+th {
+  background: var(--bg2) !important;
+  color: var(--muted2) !important;
+  font-weight: 500 !important;
+  font-size: 12px !important;
+  padding: 10px 10px !important;
+  border-bottom: 1px solid var(--border) !important;
+  white-space: nowrap;
+}
+td {
+  padding: 9px 10px !important;
+  border-bottom: 1px solid rgba(43, 49, 57, .6) !important;
+  color: var(--text);
+}
+tbody tr { transition: background .12s; }
+tbody tr:hover td { background: rgba(255, 255, 255, .025); }
+tbody tr:last-child td { border-bottom: 0 !important; }
+.scroll, .tw { border-radius: 8px; }
+.scroll { background: var(--bg2) !important; border: 1px solid var(--border) !important; }
+.pf-tbl td { font-family: var(--mono); }
+td.m, .num, .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+
+/* ---------- 🔘 الأزرار ---------- */
+.btn, .btn-sm, button.primary {
+  border-radius: 8px !important;
+  font-family: var(--ar) !important;
+  font-weight: 700 !important;
+  transition: filter .15s, background .15s, border-color .15s;
+}
+.btn-gold, .btn-sm, .btn-primary, .login-btn, button[type="submit"] {
+  background: var(--gold) !important;
+  color: #181a20 !important;
+  border: 0 !important;
+  box-shadow: none !important;
+}
+.btn-gold:hover, .btn-sm:hover, .btn-primary:hover, .login-btn:hover, button[type="submit"]:hover { filter: brightness(1.08); }
+.btn-ghost, .btn-outline, .btn-secondary {
+  background: var(--bg3) !important;
+  border: 1px solid var(--border) !important;
+  color: var(--text) !important;
+}
+.btn-ghost:hover, .btn-outline:hover, .btn-secondary:hover { border-color: var(--border2) !important; }
+.btn-green { background: var(--green) !important; color: #0b0e11 !important; }
+.btn-red { background: var(--red) !important; color: #fff !important; }
+.btn:disabled { opacity: .4 !important; }
+
+/* ---------- 🗃️ التبويبات ---------- */
+/* تبويبات الصفحة الرئيسية — خط تحت التبويب المفتوح */
+.mtabs { border-bottom: 1px solid var(--border) !important; gap: 2px !important; margin-bottom: 16px !important; }
+.mt {
+  color: var(--muted2) !important;
+  font-size: 13.5px !important;
+  padding: 11px 16px !important;
+  border-bottom-width: 2px !important;
+}
+.mt:hover { color: var(--text) !important; }
+.mtabs { overflow-x: auto; flex-wrap: nowrap !important; scrollbar-width: none; }
+.mtabs::-webkit-scrollbar { display: none; }
+.mt { white-space: nowrap; flex-shrink: 0; }
+.mt.on { color: var(--text) !important; border-bottom-color: var(--gold) !important; }
+
+/* أزرار الفلاتر (اليوم / 7 أيام ...) — زي segmented control */
+.pf-tab, .tab, .vbtn, .filter-btn, .chip, .ch-iv {
+  background: transparent !important;
+  border: 1px solid var(--border) !important;
+  color: var(--muted2) !important;
+  border-radius: 7px !important;
+  font-weight: 600 !important;
+  transition: all .12s;
+}
+.pf-tab:hover, .tab:hover, .vbtn:hover, .filter-btn:hover, .chip:hover { color: var(--text) !important; border-color: var(--border2) !important; }
+.pf-tab.on, .tab.on, .vbtn.active, .filter-btn.active, .chip.on, .ch-iv.on {
+  background: var(--bg3) !important;
+  color: var(--gold) !important;
+  border-color: var(--border2) !important;
+}
+.tabs { background: var(--bg3) !important; border: 1px solid var(--border) !important; border-radius: 8px !important; }
+.ch-tab.on, .ch-tool.on { background: var(--gold) !important; color: #181a20 !important; border-color: var(--gold) !important; }
+
+/* ---------- ✏️ الحقول ---------- */
+.inp, .sel, input[type="text"], input[type="number"], input[type="password"], input[type="email"],
+input[type="date"], input[type="search"], select, textarea {
+  background: var(--bg3) !important;
+  border: 1px solid var(--border) !important;
+  color: var(--text) !important;
+  border-radius: 8px !important;
+  outline: none !important;
+  transition: border-color .12s, box-shadow .12s;
+}
+.inp:hover, .sel:hover, select:hover, input:hover, textarea:hover { border-color: var(--border2) !important; }
+.inp:focus, .sel:focus, select:focus, input:focus, textarea:focus {
+  border-color: var(--gold) !important;
+  box-shadow: 0 0 0 3px rgba(240, 185, 11, .12) !important;
+}
+input::placeholder, textarea::placeholder { color: var(--muted) !important; }
+input[type="range"] { accent-color: var(--gold); }
+label.l, .field label { color: var(--muted2) !important; font-size: 11.5px !important; }
+.badge { background: var(--bg3) !important; border: 1px solid var(--border) !important; color: var(--text) !important; }
+
+/* المفاتيح (toggles) */
+.slider { background: var(--bg3) !important; border-color: var(--border2) !important; }
+.toggle input:checked + .slider { background: rgba(14, 203, 129, .18) !important; border-color: var(--green) !important; }
+.toggle-row { background: var(--bg3) !important; border: 1px solid var(--border) !important; border-radius: 8px !important; }
+
+/* ---------- 🔔 حالات وتنبيهات ---------- */
+.conn.ok { background: rgba(14, 203, 129, .12) !important; border-color: rgba(14, 203, 129, .35) !important; color: var(--green) !important; }
+.conn.bad { background: rgba(246, 70, 93, .10) !important; border-color: rgba(246, 70, 93, .32) !important; color: var(--red) !important; }
+.conn.warn { background: rgba(240, 185, 11, .10) !important; border-color: rgba(240, 185, 11, .30) !important; color: var(--gold) !important; }
+.up { color: var(--green) !important; }
+.dn { color: var(--red) !important; }
+
+/* ---------- 🪟 النوافذ والإشعارات ---------- */
+.modal { background: rgba(5, 7, 9, .72) !important; backdrop-filter: blur(3px); }
+.modal .box, .modal-box, .dialog {
+  background: var(--bg2) !important;
+  border: 1px solid var(--border2) !important;
+  border-radius: 12px !important;
+  box-shadow: var(--shadow) !important;
+}
+.toast { background: var(--bg3) !important; border: 1px solid var(--border2) !important; border-radius: 8px !important; box-shadow: var(--shadow); }
+pre, code { background: var(--bg3) !important; border-color: var(--border) !important; }
+
+/* ---------- 🔑 صفحة الدخول ---------- */
+.login-card, .login-box, .auth-card {
+  background: var(--bg2) !important;
+  border: 1px solid var(--border) !important;
+  border-radius: 14px !important;
+  box-shadow: var(--shadow) !important;
+}
+
+/* ---------- 📱 الموبايل ---------- */
+@media (max-width: 700px) {
+  header { padding: 0 12px !important; gap: 10px !important; }
+  .logo-text { display: none !important; }
+  .mm-nav a { padding: 0 10px !important; font-size: 12.5px !important; }
+  .wrap { padding: 0 12px !important; }
+  .card, .tbl-card { padding: 14px !important; }
+  .sbar { padding: 8px 12px !important; }
+  .kpi { min-width: 78px !important; }
+}

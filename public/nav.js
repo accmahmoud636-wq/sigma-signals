@@ -43,8 +43,10 @@
       fetch('/api/logout', { method: 'POST', headers: { 'x-auth-token': t || '' } }).catch(function () {}).finally(function () { localStorage.clear(); location.href = '/login.html'; });
     };
     nav.appendChild(out);
-    var h = document.querySelector('header');
-    if (h && h.parentNode) h.parentNode.insertBefore(nav, h.nextSibling); else document.body.insertBefore(nav, document.body.firstChild);
+    var h = document.querySelector('body > header') || document.querySelector('header');
+    // 🧭 شريط واحد: روابط التنقل جوه الهيدر جنب اللوجو (بدل صف تاني تحته) — ولو الصفحة مالهاش هيدر بيفضل شريط لوحده
+    if (h) { nav.className += ' mm-in'; var lg = h.querySelector('.logo'); if (lg && lg.parentNode === h) h.insertBefore(nav, lg.nextSibling); else h.appendChild(nav); }
+    else document.body.insertBefore(nav, document.body.firstChild);
     // زراير الخروج القديمة في الهيدر بقت مكررة
     document.querySelectorAll('header .btn-logout, header .btn-sm').forEach(function (b) { if (/خروج/.test(b.textContent)) b.style.display = 'none'; });
   }
