@@ -719,7 +719,7 @@ async function adoptUntracked(col) {
     const tps = base ? okTps(base.tps, entry) : null;
     await col.insertOne({ symbol: sym, qty: extra, qty0: extra, entry, tp: tps ? tps[tps.length - 1] : tp, tps, tpsDone: 0, tp1: null, tp1Done: true, sl,
       tpSrc: base ? (base.tpSrc || 'signal') : 'settings', signalId: base ? base.signalId : null, market: mkt, status: 'open',
-      openedAt: new Date(), filledAt: new Date(), orderPrice: entry, adopted: true });
+      openedAt: new Date(), filledAt: new Date(), orderPrice: entry, adopted: true, strategy: (base && base.strategy) || ((docs.find((d) => d.strategy) || {}).strategy) || null });
     const pc = (x) => ((x / entry - 1) * 100).toFixed(1);
     tg(`🔄 <b>${sym}: لقيته في محفظتك والبوت مش متابعه</b> — ${extra} سهم @ ${entry}\nرجعت أتابعه: 🎯 ${tp} (+${pc(tp)}%) | 🛑 ${sl} (${pc(sl)}%)${base ? ' — من آخر صفقة عليه' : ' — من نسب الإعدادات'}`);
     log(`🔄 متابعة سهم كان في المحفظة من غير متابعة: ${sym} ${extra} @ ${entry}`);
@@ -733,13 +733,23 @@ async function mergeSameSymbol(col) {
   const open = await col.find({ status: 'open' }).sort({ openedAt: 1 }).toArray();
   const groups = {};
   // ➕ صفقات من استراتيجيات مختلفة على نفس السهم (متوسط) ما بتتدمجش — كل واحدة بهدفها ووقفها
-  for (const o of open) { const k = o.market + ':' + o.symbol + ':' + (o.strategy || ''); (groups[k] = groups[k] || []).push(o); }
+  // صفقة "اتبناها" البوت من المحفظة من غير استراتيجية (زي باقي أمر اتنفذ متأخر) بتنضم لاستراتيجية السهم لو هي واحدة بس
+  const stratOf = {};
+  for (const o of open) if (o.strategy) { const sk = o.market + ':' + o.symbol; (stratOf[sk] = stratOf[sk] || new Set()).add(o.strategy); }
+  for (const o of open) {
+    const sk = o.market + ':' + o.symbol, ss = stratOf[sk];
+    const st = o.strategy || (o.adopted && ss && ss.size === 1 ? [...ss][0] : '');
+    const k = sk + ':' + st; (groups[k] = groups[k] || []).push(o);
+  }
   for (const k of Object.keys(groups)) {
     const g = groups[k];
     if (g.length < 2) continue;
-    if (g.some((o) => o.restOn)) continue;   // 📌 صفقة عليها أوامر هدف مستنية — ما ندمجش (كل واحدة بأوامرها)
     const [base, ...rest] = g;
     if (g.some((o) => closingNow.has(String(o._id)))) continue; // فيه بيع شغال على السهم — نستنى
+    // 📌 عليها أوامر هدف مستنية: نلغيها الأول، وبعد الدمج نحط أمر واحد للكمية كلها
+    const hadRest = g.some((o) => o.restOn);
+    if (hadRest && (!apiOn() || C.dry)) continue;
+    for (const o of g) if (o.restOn) await cancelRest(o, col);
     const qty = g.reduce((a, o) => a + (Number(o.qty) || 0), 0);
     if (!(qty > 0)) continue;
     let entry = g.reduce((a, o) => a + (Number(o.entry) || 0) * (Number(o.qty) || 0), 0) / qty;
@@ -752,7 +762,7 @@ async function mergeSameSymbol(col) {
     const tp = keep ? base.tp : round(entry * (1 + (C.tpPct || 5) / 100)), sl = keep ? base.sl : round(entry * (1 - (C.slPct || 3) / 100));
     const halfSold = g.reduce((a, o) => a + (Number(o.halfSold) || 0), 0);
     const halfPnl = g.reduce((a, o) => a + (Number(o.halfPnl) || 0), 0);
-    const set = { qty, entry, tp, sl, mergedCount: g.length, mergedAt: new Date(), tries: 0 };
+    const set = { qty, entry, tp, sl, mergedCount: g.length, mergedAt: new Date(), tries: 0, qty0: qty, strategy: base.strategy || (rest.find((o) => o.strategy) || {}).strategy || null };
     const all1 = g.every((o) => o.tp1Done), any1 = g.some((o) => o.tp1Done);
     set.tp1 = (any1) ? null : (base.tp1Manual && base.tp1 > entry && base.tp1 < tp ? base.tp1 : tp1Price(entry, tp, qty));
     if (all1) set.tp1Done = true;
@@ -765,6 +775,10 @@ async function mergeSameSymbol(col) {
     await col.updateMany({ _id: { $in: rest.map((o) => o._id) } }, { $set: { status: 'merged', mergedInto: base._id, closedAt: new Date() } });
     tgButtons(`🔗 <b>دمج صفقات ${base.symbol}</b> (${g.length} صفقات)\nالكمية ${qty} | متوسط الدخول ${entry}\n🎯 ${tp} | 🛑 ${sl} — البيع هيكون للكمية كلها`, posButtons(base._id));
     log(`🔗 دمج ${g.length} صفقات ${base.symbol}: ${qty} سهم @ ${entry}`);
+    if (hadRest && !C.trailOn && C.restOn !== false) {
+      const nb = await col.findOne({ _id: base._id });
+      if (nb && nb.status === 'open') placeRest(nb, col).catch((e) => log('📌 أمر الهدف بعد الدمج: ' + e.message, 'warn'));
+    }
   }
 }
 
