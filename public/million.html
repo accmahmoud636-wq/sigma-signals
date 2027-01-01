@@ -65,7 +65,7 @@ svg text{font-family:'IBM Plex Mono',monospace;font-size:11px;fill:#848e9c}
   <!-- 📒 المتابعة اليومية -->
   <section class="card">
     <div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:8px"><h2>📒 المتابعة اليومية</h2><span class="lbl" id="dayInfo">—</span></div>
-    <div style="overflow-x:auto;max-height:520px;overflow-y:auto"><table><thead><tr><th>اليوم</th><th>التاريخ</th><th>هدف اليوم</th><th>المطلوب (هدف + تعويض)</th><th>اللي اتحقق</th><th>رصيدك</th><th>المفروض</th><th>متقدم / متأخر</th></tr></thead><tbody id="days"></tbody></table></div>
+    <div style="overflow-x:auto;max-height:520px;overflow-y:auto"><table><thead><tr><th>اليوم</th><th>التاريخ</th><th>هدف اليوم</th><th>المطلوب (هدف + تعويض)</th><th>اللي اتحقق</th><th>رصيدك</th><th>المفروض</th><th>متقدم / متأخر</th><th></th></tr></thead><tbody id="days"></tbody></table></div>
     <div class="note">الحساب بيبدأ من <b>تاريخ البداية</b> بس. "رصيدك" = <b>قيمة حسابك الحقيقية في سهم</b> (النهارده لايف، والأيام اللي فاتت آخر قيمة اتشافت في اليوم ده — افتح الصفحة كل يوم قبل القفل عشان تتسجل). "اللي اتحقق" = الفرق عن رصيد اليوم اللي قبله. لو خسرت يوم، الفرق بيترحّل لليوم اللي بعده لحد ما تعوّضه.</div>
   </section>
 
@@ -110,12 +110,24 @@ const cls = (v) => v >= 0 ? 'g' : 'r';
 const NY = (d) => new Date(d).toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
 const fmtD = (d) => new Date(d + 'T12:00:00Z').toLocaleDateString('ar-EG', { year: 'numeric', month: 'long', day: 'numeric', timeZone: 'UTC' });
 const fmtS = (d) => new Date(d + 'T12:00:00Z').toLocaleDateString('ar-EG', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });
-const DEF = { S0: null, D0: null, r: 1, dep: 0, T: 1000000, Y: 3 };
+const DEF = { S0: null, D0: null, r: 1, dep: 0, T: 1000000, Y: 3, hol: [] };
 let P = Object.assign({}, DEF); try { Object.assign(P, JSON.parse(localStorage.getItem('mm_million') || '{}')); } catch (_) {}
 let CUR = null, EX = [], ROWS = [];
 
 // أيام التداول (الاتنين–الجمعة) بتواريخ نيويورك
-const isTD = (s) => { const w = new Date(s + 'T12:00:00Z').getUTCDay(); return w !== 0 && w !== 6; };
+const isWD = (s) => { const w = new Date(s + 'T12:00:00Z').getUTCDay(); return w !== 0 && w !== 6; };
+// 🏖️ إجازة تداول رسمية: اليوم مش بيتحسب من أيام الخطة → الخطة بتترحّل يوم
+const isHol = (s) => Array.isArray(P.hol) && P.hol.includes(s);
+const isTD = (s) => isWD(s) && !isHol(s);
+function toggleHol(s) {
+  const h = Array.isArray(P.hol) ? P.hol.slice() : [];
+  const i = h.indexOf(s);
+  if (i >= 0) h.splice(i, 1);
+  else { if (!confirm('🏖️ ' + fmtS(s) + ': إجازة تداول رسمية؟\nاليوم ده مش هيتحسب من الخطة وكل التواريخ هتترحّل يوم')) return; h.push(s); }
+  P.hol = h.sort();
+  try { localStorage.setItem('mm_million', JSON.stringify(P)); } catch (_) {}
+  draw();
+}
 const nextD = (s) => { const d = new Date(s + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + 1); return d.toISOString().slice(0, 10); };
 // تاريخ يوم التداول رقم k (يوم 1 = تاريخ البداية أو أول يوم تداول بعده)
 function dayDate(k) { let s = P.D0; while (!isTD(s)) s = nextD(s); for (let i = 1; i < k; i++) { s = nextD(s); while (!isTD(s)) s = nextD(s); } return s; }
@@ -126,7 +138,7 @@ function daysTo(target, from = P.S0, k0 = 0) { let v = from; if (v >= target) re
 
 function fill() { $('iS0').value = P.S0 ?? ''; $('iD0').value = P.D0 ?? ''; $('iR').value = P.r; $('iDep').value = P.dep; $('iT').value = P.T; $('iY').value = P.Y; }
 function save() {
-  P = { S0: +$('iS0').value || CUR || 0, D0: $('iD0').value || NY(Date.now()), r: +$('iR').value || 0, dep: +$('iDep').value || 0, T: +$('iT').value || 1000000, Y: +$('iY').value || 3 };
+  P = { S0: +$('iS0').value || CUR || 0, D0: $('iD0').value || NY(Date.now()), r: +$('iR').value || 0, dep: +$('iDep').value || 0, T: +$('iT').value || 1000000, Y: +$('iY').value || 3, hol: Array.isArray(P.hol) ? P.hol : [] };
   try { localStorage.setItem('mm_million', JSON.stringify(P)); } catch (_) {}
   draw();
 }
@@ -197,7 +209,12 @@ function draw() {
   }
   $('dayInfo').textContent = 'يوم ' + kNow + ' من ' + (nT ?? '—') + ' — ربح ' + P.r + '% مركّب كل يوم';
 
-  $('days').innerHTML = ROWS.slice().reverse().map((r) => '<tr' + (r.s === today ? ' class="next"' : '') + '><td class="num">' + r.k + '</td><td>' + fmtS(r.s) + '</td><td class="num">' + usd(r.goal, 2) + '</td><td class="num">' + usd(r.need, 2) + '</td><td class="num ' + cls(r.got) + '">' + sgn(r.got) + (r.got >= r.need && r.got > 0 ? ' ✅' : '') + '</td><td class="num">' + usd(r.bal, 2) + '</td><td class="num m">' + usd(r.want, 2) + '</td><td class="num ' + cls(r.gap) + '">' + (Math.abs(r.gap) < 0.005 ? '—' : (r.gap >= 0 ? '▲ ' : '▼ ') + usd(Math.abs(r.gap), 2)) + '</td></tr>').join('') || '<tr><td colspan="8" class="m">لسه مفيش أيام تداول من تاريخ البداية</td></tr>';
+  // 🏖️ أيام الإجازة اللي بين تاريخ البداية والنهارده بتظهر في الجدول (عشان تقدر تلغيها)
+  const HR = (P.hol || []).filter((d) => d >= P.D0 && d <= today && isWD(d)).map((d) => ({ hol: true, s: d }));
+  const allR = ROWS.concat(HR).sort((a, b) => (a.s < b.s ? 1 : a.s > b.s ? -1 : 0));
+  $('days').innerHTML = allR.map((r) => r.hol
+    ? '<tr style="opacity:.75"><td class="m">🏖️</td><td>' + fmtS(r.s) + '</td><td colspan="6" class="m">إجازة تداول رسمية — اليوم ده مش محسوب واتضاف يوم للخطة</td><td><button class="btn gh" style="padding:4px 10px;font-size:12px" onclick="toggleHol(\'' + r.s + '\')">↩️ إلغاء</button></td></tr>'
+    : '<tr' + (r.s === today ? ' class="next"' : '') + '><td class="num">' + r.k + '</td><td>' + fmtS(r.s) + '</td><td class="num">' + usd(r.goal, 2) + '</td><td class="num">' + usd(r.need, 2) + '</td><td class="num ' + cls(r.got) + '">' + sgn(r.got) + (r.got >= r.need && r.got > 0 ? ' ✅' : '') + '</td><td class="num">' + usd(r.bal, 2) + '</td><td class="num m">' + usd(r.want, 2) + '</td><td class="num ' + cls(r.gap) + '">' + (Math.abs(r.gap) < 0.005 ? '—' : (r.gap >= 0 ? '▲ ' : '▼ ') + usd(Math.abs(r.gap), 2)) + '</td><td><button class="btn gh" style="padding:4px 10px;font-size:12px" onclick="toggleHol(\'' + r.s + '\')">🏖️ إجازة</button></td></tr>').join('') || '<tr><td colspan="9" class="m">لسه مفيش أيام تداول من تاريخ البداية</td></tr>';
 
   // 🏁 المحطات
   const M = [1000, 2500, 5000, 10000, 25000, 50000, 100000, 250000, 500000, T].filter((m, i, a) => m > P.S0 && a.indexOf(m) === i && m <= T);
